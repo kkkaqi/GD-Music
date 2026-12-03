@@ -97,21 +97,27 @@ function likeCurrent() {
 
     <div class="pl-center">
       <div class="controls">
-        <button class="icon-btn" :class="{ active: S.mode !== 'order' }" :title="S.mode === 'single' ? '单曲循环' : S.mode === 'shuffle' ? '随机播放' : '列表循环'" @click="cycleMode">
-          <Icon :name="modeIcon" />
-        </button>
-        <button class="icon-btn" title="上一首" @click="prev">
-          <Icon name="prev" />
-        </button>
-        <button class="play-btn" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
-          <Icon :name="player.playing ? 'pause' : 'play'" />
-        </button>
-        <button class="icon-btn" title="下一首" @click="next(false)">
-          <Icon name="next" />
-        </button>
-        <select class="quality-btn" aria-label="选择音质" title="选择音质" :value="S.quality" @change="setQuality($event.target.value)">
-          <option v-for="quality in QUALITIES" :key="quality.value" :value="quality.value">{{ quality.label }} · {{ quality.desc }}</option>
-        </select>
+        <div class="controls-side left">
+          <button class="icon-btn" :class="{ active: S.mode !== 'order' }" :title="S.mode === 'single' ? '单曲循环' : S.mode === 'shuffle' ? '随机播放' : '列表循环'" @click="cycleMode">
+            <Icon :name="modeIcon" />
+          </button>
+        </div>
+        <div class="controls-main">
+          <button class="icon-btn" title="上一首" @click="prev">
+            <Icon name="prev" />
+          </button>
+          <button class="play-btn" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
+            <Icon :name="player.playing ? 'pause' : 'play'" />
+          </button>
+          <button class="icon-btn" title="下一首" @click="next(false)">
+            <Icon name="next" />
+          </button>
+        </div>
+        <div class="controls-side right">
+          <select class="quality-btn" aria-label="选择音质" title="选择音质" :value="S.quality" @change="setQuality($event.target.value)">
+            <option v-for="quality in QUALITIES" :key="quality.value" :value="quality.value">{{ quality.label }} · {{ quality.desc }}</option>
+          </select>
+        </div>
       </div>
 
       <div class="progress-row">

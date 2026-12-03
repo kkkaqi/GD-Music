@@ -14,8 +14,8 @@ function captureAllowed(permission, mediaTypes, mode) {
 }
 
 class MusicRecognition {
-  constructor({ BrowserWindow, WebContentsView, Menu, desktopCapturer, preload, rendererURL, onSearch }) {
-    Object.assign(this, { BrowserWindow, WebContentsView, Menu, desktopCapturer, preload, rendererURL, onSearch });
+  constructor({ BrowserWindow, WebContentsView, Menu, desktopCapturer, preload, rendererURL, icon, onSearch }) {
+    Object.assign(this, { BrowserWindow, WebContentsView, Menu, desktopCapturer, preload, rendererURL, icon, onSearch });
     this.win = null;
     this.view = null;
     this.mode = 'microphone';
@@ -35,7 +35,7 @@ class MusicRecognition {
     this.mode = 'microphone';
     const win = this.win = new this.BrowserWindow({
       width: 760, height: 860, minWidth: 620, minHeight: 650, parent,
-      title: '听歌识曲 · GD Music', backgroundColor: '#f5f8f7', show: false,
+      title: '听歌识曲 · GD Music', backgroundColor: '#f6f5fb', ...(this.icon ? { icon: this.icon } : {}), show: false,
       webPreferences: { preload: this.preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     win.setMenu(null);

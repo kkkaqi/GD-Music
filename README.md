@@ -5,18 +5,24 @@
 
 > **仅供学习交流，请勿商用。** 音乐版权归各平台与原作者所有。收藏的音频会下载到当前用户的本地目录。
 
-**使用帮助：[安装、歌单导入、下载、歌词、托盘与常见问题](docs/USER_GUIDE.md)** · 当前版本：**v1.0.11** · [审查与修复记录](docs/reviews/2026-10-23-v1.0.7-code-review.md)
+**使用帮助：[安装、歌单导入、下载、歌词、托盘与常见问题](docs/USER_GUIDE.md)** · Windows 当前版本：**v1.0.12** · [审查与修复记录](docs/reviews/2026-10-23-v1.0.7-code-review.md)
 
 ## 下载安装
 
-前往 [v1.0.11 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.11)，在 Assets 中选择：
+前往 [v1.0.12 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.12)，在 Assets 中选择：
 
-- [Windows x64 安装版](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.11/GD-Music-1.0.11-Windows-x64-Setup.exe)：双击安装，通过桌面或开始菜单启动。
-- [Windows x64 免安装版](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.11/GD-Music-1.0.11-Windows-x64-Portable.exe)：下载后双击运行。
+- [Windows x64 安装版](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.12/GD-Music-1.0.12-Windows-x64-Setup.exe)：双击安装，通过桌面或开始菜单启动。
+- [Windows x64 免安装版](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.12/GD-Music-1.0.12-Windows-x64-Portable.exe)：下载后双击运行。
 
 两个版本均自带运行环境，无需安装 Node.js。发布页附有 `SHA256SUMS.txt`，用于核对下载文件。GitHub 自动生成的 Source code 压缩包是源码，不是安装包。
 
-![首页](preview.png)
+## v1.0.12 界面更新
+
+- 发现页、搜索、歌曲列表、播放页和听歌识曲窗口换用浅紫色主题。
+- 默认窗口缩为 1088 × 728（逻辑像素），歌曲列表新增列标题，底部播放按钮居中。
+- 桌面快捷方式、托盘和应用标题栏更新为耳机图标。
+
+![v1.0.12 发现音乐页](preview.png)
 
 ## 功能
 
@@ -41,10 +47,6 @@
 - **原生体验**：无边框窗口、自定义标题栏、媒体键（播放/暂停、上一首/下一首）和可拖动的进度条
 - **窗口拖拽**：主窗口四边 10px、四角 16px 热区调整大小，其余空白处按住移动；按钮、输入框、歌曲列表、滚动条和进度条保持原有操作。最大化时拖动空白处会还原并移动，普通单击不会还原；桌面歌词交互不变。
 - **系统托盘**：应用启动后显示 GD-Music 图标；右键菜单仅有“打开GD-Music”和“退出”。点击、双击图标或选择打开会显示主窗口并还原最小化状态；退出使用正常保存与窗口清理流程，并移除托盘图标。
-
-![搜索](preview-search.png)
-
-![播放页](preview-np.png)
 
 ## 快速开始
 
@@ -80,7 +82,7 @@ npm start
 | `npm run shot` | 使用已有界面构建启动截图模式，运行前先执行 `npm run build` |
 | `npm run dist` | 生成 Windows x64 安装版与免安装版 EXE |
 
-打包文件同时输出到项目 `release` 和桌面 `GD-Music-Release` 文件夹。安装版名称以 `Setup.exe` 结尾，免安装版以 `Portable.exe` 结尾，使用时均无需 Node.js。打包工具缓存和中间文件使用 `%LOCALAPPDATA%\GDMusic` 下的独立目录，避免旧缓存及中文构建路径导致原生工具启动失败。本机请从桌面英文目录 `GD-Music-Release` 使用交付文件。
+打包文件同时输出到项目 `release` 和 `%USERPROFILE%\Desktop\home\GD-Music-Release`。安装版名称以 `Setup.exe` 结尾，免安装版以 `Portable.exe` 结尾，使用时均无需 Node.js。打包工具缓存和中间文件使用 `%LOCALAPPDATA%\GDMusic` 下的独立目录，避免旧缓存及中文构建路径导致原生工具启动失败。
 
 ## 技术栈
 
@@ -111,9 +113,10 @@ electron-music/
 │        ├─ lrc.js          # LRC 解析
 │        ├─ icons.js        # 内联 SVG 图标
 │        ├─ ui.js           # Toast / Modal / 右键菜单
-│        ├─ styles/main.css
+│        ├─ assets/brand-icon.png  # 标题栏图标
+│        ├─ styles/main.css       # 桌面主题与布局
 │        └─ components/     # TitleBar / Sidebar / TrackList / PlayerBar ...
-└─ assets/icon.png
+└─ assets/                 # Windows EXE 图标（ICO）与窗口图标（PNG）
 ```
 
 ## 接口说明

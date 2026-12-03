@@ -125,41 +125,50 @@ defineExpose({ playNow });
 <template>
   <div class="track-list">
     <div v-if="!list.length" class="empty">{{ emptyText }}</div>
-    <div
-      v-for="(t, i) in list"
-      :key="keyOf(t) + '-' + i"
-      class="trow"
-      :class="{ current: isCurrent(t) }"
-      @click="playAt(i)"
-      @contextmenu="rowMenu($event, t)"
-    >
-      <div class="c-idx">
-        <span class="num">{{ pad(i + 1) }}</span>
-        <span class="idx-play"><Icon name="play" /></span>
-        <span class="bars"><i></i><i></i><i></i></span>
+    <template v-else>
+      <div class="tlist-head" aria-hidden="true">
+        <span class="th-idx">#</span>
+        <span>歌曲</span>
+        <span>歌手</span>
+        <span class="c-album">专辑</span>
+        <span class="th-actions">操作</span>
       </div>
+      <div
+        v-for="(t, i) in list"
+        :key="keyOf(t) + '-' + i"
+        class="trow"
+        :class="{ current: isCurrent(t) }"
+        @click="playAt(i)"
+        @contextmenu="rowMenu($event, t)"
+      >
+        <div class="c-idx">
+          <span class="num">{{ pad(i + 1) }}</span>
+          <span class="idx-play"><Icon name="play" /></span>
+          <span class="bars"><i></i><i></i><i></i></span>
+        </div>
 
-      <div class="c-name">
-        <span class="name">{{ t.name }}</span>
-        <span v-if="t.album" class="album-inline">{{ t.album }}</span>
+        <div class="c-name">
+          <span class="name">{{ t.name }}</span>
+          <span v-if="t.album" class="album-inline">{{ t.album }}</span>
+        </div>
+
+        <div class="c-artist">{{ t.artist.join(' / ') || '未知' }}</div>
+        <div class="c-album">{{ t.album || '—' }}</div>
+
+        <div class="c-actions" @click.stop>
+          <button
+            class="icon-btn xs like"
+            :class="{ liked: isLiked(t) }"
+            title="喜欢"
+            @click="like(t)"
+          >
+            <Icon :name="isLiked(t) ? 'heart-fill' : 'heart'" />
+          </button>
+          <button class="icon-btn xs more" title="更多" @click="rowMenu($event, t)">
+            <Icon name="more" />
+          </button>
+        </div>
       </div>
-
-      <div class="c-artist">{{ t.artist.join(' / ') || '未知' }}</div>
-      <div class="c-album">{{ t.album || '—' }}</div>
-
-      <div class="c-actions" @click.stop>
-        <button
-          class="icon-btn xs like"
-          :class="{ liked: isLiked(t) }"
-          title="喜欢"
-          @click="like(t)"
-        >
-          <Icon :name="isLiked(t) ? 'heart-fill' : 'heart'" />
-        </button>
-        <button class="icon-btn xs more" title="更多" @click="rowMenu($event, t)">
-          <Icon name="more" />
-        </button>
-      </div>
-    </div>
+    </template>
   </div>
 </template>

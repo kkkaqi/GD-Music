@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import Icon from './Icon.vue';
+import brandIcon from '../assets/brand-icon.png';
 import {
   S,
   ui,
@@ -98,7 +99,7 @@ Chromium：${info ? info.chrome : '—'}
   <header class="titlebar">
     <div class="tb-left">
       <div class="brand">
-        <span class="brand-mark"></span>
+        <img class="brand-mark" :src="brandIcon" alt="GD Music" draggable="false" />
         <span class="brand-name">GD Music</span>
       </div>
       <div class="nav-btns">

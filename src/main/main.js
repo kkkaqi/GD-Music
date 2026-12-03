@@ -91,15 +91,15 @@ function serveRenderer() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1320,
-    height: 840,
+    width: 1088,
+    height: 728,
     minWidth: 1000,
     minHeight: 640,
     show: false,
     frame: false,
     resizable: true,
     thickFrame: true,
-    backgroundColor: '#f5f8f7',
+    backgroundColor: '#f6f5fb',
     title: APP_NAME,
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
     webPreferences: {
@@ -486,6 +486,7 @@ if (!gotLock) {
       BrowserWindow, WebContentsView, Menu, desktopCapturer,
       preload: path.join(__dirname, 'recognition-preload.js'),
       rendererURL: DEV_MODE ? DEV_URL + '/recognition.html' : 'app://bundle/recognition.html',
+      icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
       onSearch: query => {
         showMainWindow();
         win?.webContents.send('recognition:result', query);
