@@ -5,16 +5,16 @@ import java.util.Collections;
 import java.util.List;
 
 final class Recommendations {
-    static final List<MusicApi.Track> PICKS = Collections.unmodifiableList(Arrays.asList(
-            song("28815250", "平凡之路", "朴树", "18885211718782327"),
-            song("449818741", "光年之外", "G.E.M.邓紫棋", "18587244069235039"),
-            song("25706282", "夜空中最亮的星", "逃跑计划", "109951168111472442"),
-            song("254574", "后来", "刘若英", "109951163351825356"),
-            song("1330348068", "起风了", "买辣椒也用券", "109951163699673355"),
-            song("35847388", "Hello", "Adele", "109951168981824640")
-    ));
+    record Flavor(String title, String subtitle, String query, int startColor, int endColor, int accentColor) {}
 
-    private static MusicApi.Track song(String id, String title, String artist, String coverId) {
-        return new MusicApi.Track(MusicSource.NETEASE, id, id, id, title, artist, coverId);
-    }
+    static final List<Flavor> FLAVORS = Collections.unmodifiableList(Arrays.asList(
+            new Flavor("华语流行", "热歌精选", "华语流行", 0xFF21173E, 0xFF131020, 0xFFC4B5FD),
+            new Flavor("欧美热歌", "Billboard 风向", "top hits", 0xFF1B173A, 0xFF11101F, 0xFFA5B4FC),
+            new Flavor("粤语经典", "黄金年代", "粤语经典老歌", 0xFF261740, 0xFF141022, 0xFFD8B4FE),
+            new Flavor("日系治愈", "City Pop", "日系治愈", 0xFF2A1638, 0xFF151020, 0xFFF0ABFC),
+            new Flavor("民谣时光", "吉他与人声", "民谣", 0xFF1E1535, 0xFF12101E, 0xFFB8A9FF),
+            new Flavor("中文说唱", "Underground", "中文说唱", 0xFF2B1531, 0xFF16101E, 0xFFF472B6),
+            new Flavor("电子律动", "深夜节拍", "electronic dance", 0xFF171A3C, 0xFF101122, 0xFF93A5FF),
+            new Flavor("影视原声", "故事的声音", "电影原声", 0xFF23183C, 0xFF131020, 0xFFC084FC)
+    ));
 }

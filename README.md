@@ -1,30 +1,37 @@
 # GD-Music
 
-一个用 **Electron + Vue 3** 写的桌面音乐播放器，界面与交互参考 QQ 音乐桌面端。
+GD Music 是一款音乐播放器，提供 **Windows 桌面端（Electron + Vue 3）** 和 **Android 端（Java + Media3）**。
 音乐数据和音源请求来自 [GD 音乐台](https://music.gdstudio.org/)。
 
 > **仅供学习交流，请勿商用。** 音乐版权归各平台与原作者所有。收藏的音频会下载到当前用户的本地目录。
 
-**使用帮助：[安装、歌单导入、下载、歌词、托盘与常见问题](docs/USER_GUIDE.md)** · Windows 当前版本：**v1.0.12** · [审查与修复记录](docs/reviews/2026-10-23-v1.0.7-code-review.md)
+**使用帮助** · [Windows 使用指南](docs/USER_GUIDE.md) · [Android 使用与构建](android/README.md) · [审查与修复记录](docs/reviews/2026-10-23-v1.0.7-code-review.md)
 
 ## 下载安装
 
-前往 [v1.0.12 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.12)，在 Assets 中选择：
+### Windows x64
+
+已发布的安装包位于 [Windows v1.0.12 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.12)。
 
 - [Windows x64 安装版](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.12/GD-Music-1.0.12-Windows-x64-Setup.exe)：双击安装，通过桌面或开始菜单启动。
 - [Windows x64 免安装版](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.12/GD-Music-1.0.12-Windows-x64-Portable.exe)：下载后双击运行。
 
 两个版本均自带运行环境，无需安装 Node.js。发布页附有 `SHA256SUMS.txt`，用于核对下载文件。GitHub 自动生成的 Source code 压缩包是源码，不是安装包。
 
-## v1.0.12 界面更新
+### Android
 
-- 发现页、搜索、歌曲列表、播放页和听歌识曲窗口换用浅紫色主题。
-- 默认窗口缩为 1088 × 728（逻辑像素），歌曲列表新增列标题，底部播放按钮居中。
-- 桌面快捷方式、托盘和应用标题栏更新为耳机图标。
+在 [Android v1.2.4 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.4) 下载 APK，支持 Android 8.0 及更新版本。
 
-![v1.0.12 发现音乐页](preview.png)
+## 主分支界面更新
 
-## 功能
+以下更新可从 `main` 分支构建，下载链接对应上方的已发布版本。
+
+- **Windows** 桌面歌词更新了工具栏和设置面板，加入六种高亮颜色预设，保留自定义颜色、字号和背景不透明度设置。搜索音源和音质下拉菜单采用统一样式。
+- **Android** 更新为深色界面，底部提供「发现」「播放」「我的」，播放页加入两行同步歌词预览，点歌词可进入全屏歌词页。「我的」保留喜欢的音乐和离线下载状态。
+
+![Windows v1.0.12 发现音乐页](preview.png)
+
+## Windows 功能
 
 - **免费听歌识曲**：标题栏「听歌识曲」打开 AHA Music 免费网页，可选择麦克风或 Windows 电脑声音。点网页录音按钮开始识别，结果出现后会自动填入底部搜索框，点「搜索歌曲」返回播放器。也可选中歌名右键搜索。免登录，免费网页有广告和每日额度，当前为最多 200 次，以服务方规则为准。关闭识曲窗口或切换声音来源会停止当前页面收音。
 
@@ -96,6 +103,7 @@ npm start
 ```
 electron-music/
 ├─ scripts/launch.js        # 启动器（见「已知问题」）
+├─ android/                 # Android 应用与 Gradle 构建配置
 ├─ src/
 │  ├─ main/
 │  │  ├─ main.js            # 窗口、协议、IPC、媒体键

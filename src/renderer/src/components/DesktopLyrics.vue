@@ -1,7 +1,16 @@
 <script setup>
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import Icon from './Icon.vue';
+import brandIcon from '../assets/brand-icon.png';
 const bridge = window.desktopLyrics;
+const colorPresets = [
+  { value: '#c4b5fd', label: '薰衣草紫' },
+  { value: '#ffffff', label: '纯净白' },
+  { value: '#93c5fd', label: '晴空蓝' },
+  { value: '#fda4af', label: '樱花粉' },
+  { value: '#fde68a', label: '暖金黄' },
+  { value: '#a8f4ac', label: '薄荷绿' },
+];
 const frame = reactive({ current: 'GD Music', next: '播放歌曲后显示歌词', currentTranslation: '', nextTranslation: '', playing: false, liked: false });
 const settings = reactive({ fontSize: 32, layoutWidth: window.innerWidth, opacity: 0.48, color: '#a8f4ac', locked: false, hovered: false });
 const lyricOutline = computed(() => {
@@ -104,12 +113,12 @@ function chooseFontSize(size) {
   <section class="desktop-lyrics" :class="{ locked: settings.locked, 'is-hovered': settings.hovered }"
     :style="{ '--lyric-size': displayedFontSize + 'px', '--lyric-color': settings.color, '--lyric-outline': lyricOutline, '--panel-opacity': settings.opacity }">
     <header class="lyrics-toolbar">
-      <div class="toolbar-group"><span class="lyrics-brand" title="GD Music"><Icon name="music" /></span>
+      <div class="toolbar-group"><span class="lyrics-brand" title="GD Music"><img :src="brandIcon" alt="GD Music" draggable="false" /></span>
         <button :title="frame.liked ? '取消喜欢' : '喜欢'" :class="{ liked: frame.liked }" @click="bridge.command('like')"><Icon :name="frame.liked ? 'heart-fill' : 'heart'" /></button>
       </div>
       <div class="toolbar-group playback">
         <button title="上一首" @click="bridge.command('prev')"><Icon name="prev" /></button>
-        <button :title="frame.playing ? '暂停' : '播放'" @click="bridge.command('toggle')"><Icon :name="frame.playing ? 'pause' : 'play'" /></button>
+        <button class="play-toggle" :title="frame.playing ? '暂停' : '播放'" @click="bridge.command('toggle')"><Icon :name="frame.playing ? 'pause' : 'play'" /></button>
         <button title="下一首" @click="bridge.command('next')"><Icon name="next" /></button>
       </div>
       <div class="toolbar-group">
@@ -134,16 +143,41 @@ function chooseFontSize(size) {
       <div class="lyrics-settings-body">
         <button class="font-size-trigger" :class="{ active: fontMenuOpen }" aria-haspopup="menu" :aria-expanded="fontMenuOpen"
           @click="fontMenuOpen = !fontMenuOpen" @keydown.right.prevent="fontMenuOpen = true">
-          <span>字体大小</span><span class="font-size-summary">{{ settings.fontSize }}<Icon name="chevron-right" /></span>
+          <span>字体大小</span><span class="font-size-summary"><span class="size-pill">{{ settings.fontSize }}px</span><Icon name="chevron-right" /></span>
         </button>
-        <label>背景 <input type="range" min="0" max="85" :value="Math.round(settings.opacity * 100)" @input="configure('opacity', Number($event.target.value) / 100)" /><span>{{ Math.round(settings.opacity * 100) }}%</span></label>
-        <label>歌词颜色 <input type="color" :value="settings.color" @input="configure('color', $event.target.value)" /></label>
+        <label class="setting-row">
+          <span>背景不透明</span>
+          <span class="range-wrap">
+            <input type="range" min="0" max="85" :value="Math.round(settings.opacity * 100)"
+              :style="{ '--pct': (Math.round(settings.opacity * 100) / 85 * 100) + '%' }"
+              @input="configure('opacity', Number($event.target.value) / 100)" />
+            <span class="range-val">{{ Math.round(settings.opacity * 100) }}%</span>
+          </span>
+        </label>
+        <div class="color-row">
+          <span class="color-label">歌词颜色</span>
+          <div class="color-controls">
+            <button
+              v-for="preset in colorPresets"
+              :key="preset.value"
+              type="button"
+              class="color-dot"
+              :class="{ active: settings.color.toLowerCase() === preset.value }"
+              :style="{ '--dot': preset.value }"
+              :title="preset.label"
+              @click="configure('color', preset.value)"
+            ></button>
+            <label class="color-picker-btn" title="自定义颜色">
+              <input type="color" :value="settings.color" @input="configure('color', $event.target.value)" />
+            </label>
+          </div>
+        </div>
         <small>原文和翻译同步缩放，字号自动保存。拖动歌词区域可移动窗口；锁定后点击右上角小锁解锁。</small>
       </div>
       <div v-if="fontMenuOpen" class="font-size-menu" role="menu" aria-label="字体大小">
         <button v-for="size in fontChoices" :key="size" :data-font-size="size" role="menuitemradio"
           :aria-checked="settings.fontSize === size" :class="{ selected: settings.fontSize === size }" @click="chooseFontSize(size)">
-          <span class="font-choice-dot" aria-hidden="true"></span><span>{{ size }}</span>
+          <span class="font-choice-dot" aria-hidden="true"></span><span>{{ size }}px</span>
         </button>
       </div>
     </div>

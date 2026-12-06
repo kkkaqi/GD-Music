@@ -1,13 +1,19 @@
 <resources>
-    <color name="page_background">#EFF3F6</color>
-    <color name="panel_background">#FFFFFF</color>
-    <color name="control_background">#E2E9EE</color>
-    <color name="primary_text">#14191B</color>
-    <color name="secondary_text">#546169</color>
-    <color name="disabled_content">#85919A</color>
-    <color name="action_green">#00E484</color>
-    <color name="green_ink">#007747</color>
-    <color name="featured_background">#CFF5E5</color>
-    <color name="featured_ink">#153C30</color>
-    <color name="touch_ripple">#180E2820</color>
+    <color name="page_background">#0A090F</color>
+    <color name="panel_background">#141220</color>
+    <color name="control_background">#1E1A30</color>
+    <color name="primary_text">#F5F3FF</color>
+    <color name="secondary_text">#928CAD</color>
+    <color name="disabled_content">#4C4766</color>
+    <color name="accent_primary">#8B5CF6</color>
+    <color name="accent_secondary">#6D28D9</color>
+    <color name="accent_light">#C4B5FD</color>
+    <color name="accent_soft">#21193D</color>
+    <color name="heart_active">#FF4D8D</color>
+    <color name="featured_background">#211640</color>
+    <color name="featured_end">#120F21</color>
+    <color name="featured_ink">#C4B5FD</color>
+    <color name="border_subtle">#26223A</color>
+    <color name="border_accent">#5B44B8</color>
+    <color name="touch_ripple">#388B5CF6</color>
 </resources>
