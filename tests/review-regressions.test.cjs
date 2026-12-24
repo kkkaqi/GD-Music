@@ -2,6 +2,31 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setup, deferred, ok, track } = require('./helpers/renderer.cjs');
 
+test('自动删除默认关闭，开启后逐次传递取消的歌曲，关闭后不补删', async () => {
+  const { a, bridge, fire } = setup();
+  const removed = [];
+  bridge.state.save = async (state, unliked) => {
+    if (unliked) removed.push(unliked.id);
+    return ok(true);
+  };
+  a.S.favorites = [track];
+  assert.equal(a.serialize().deleteOnUnlike, false);
+  a.toggleLike(track);
+  fire(400);
+  assert.deepEqual(removed, []);
+  bridge.state.load = async () => ok({ deleteOnUnlike: true });
+  await a.loadState();
+  const second = { ...track, id: 'two' };
+  a.S.favorites = [track, second];
+  a.toggleLike(track);
+  a.toggleLike(second);
+  a.S.deleteOnUnlike = false;
+  a.toggleLike(track);
+  a.toggleLike(track);
+  fire(400);
+  assert.deepEqual(removed, [track.id, second.id]);
+});
+
 test('音质菜单提供官网全部五档，旧999仍代表24bit无损', async () => {
   const { a } = setup();
   assert.deepEqual(Array.from(a.QUALITIES, q => q.value), ['128', '192', '320', '740', '999']);
@@ -9,14 +34,14 @@ test('音质菜单提供官网全部五档，旧999仍代表24bit无损', async 
   assert.match(a.QUALITIES.find(q => q.value === '999').label, /24bit/);
 });
 
-test('音源选择与官网当前十个源一致，全部已接入，Embeat 标注仅在线播放', () => {
+test('选择器展示七个 GD 音源和四个直连音源，保留 Embeat 播放限制', () => {
   const { a } = setup();
-  assert.deepEqual(Array.from(a.SOURCES, s => s.value), ['netease', 'tencent', 'kuwo', 'tidal', 'qobuz', 'joox', 'bilibili', 'apple', 'ytmusic', 'embeat']);
+  assert.deepEqual(Array.from(a.SOURCES, s => s.value), ['netease', 'kugou', 'migu', 'streetvoice', 'audius', 'tidal', 'qobuz', 'bilibili', 'apple', 'ytmusic', 'embeat']);
   assert.ok(a.SOURCES.every(s => s.open));
   assert.match(a.SOURCES.find(s => s.value === 'embeat').label, /仅在线播放/);
 });
 
-for (const source of ['netease', 'kuwo', 'tidal', 'qobuz', 'apple', 'embeat']) test(`${source} 按官网20条分页加载`, async () => {
+for (const source of ['netease', 'tidal', 'qobuz', 'apple', 'embeat']) test(`${source} 按官网20条分页加载`, async () => {
   const calls = [];
   const { a } = setup({ search: async p => { calls.push(p); return ok(Array.from({length: p.pages === 1 ? 20 : 2}, (_, i) => ({...track,source,id:`${p.pages}-${i}`}))); } });
   a.S.source = source;
@@ -28,10 +53,10 @@ for (const source of ['netease', 'kuwo', 'tidal', 'qobuz', 'apple', 'embeat']) t
   assert.equal(a.ui.search.done, true);
 });
 
-test('JOOX 按官网不提供下一页，B站和Embeat不提交专辑搜索', async () => {
-  const { a } = setup({ search: async () => ok(Array.from({ length: 30 }, () => track)) });
-  a.S.source = 'joox'; await a.runSearch('歌'); assert.equal(a.ui.search.done, true);
-  for (const source of ['bilibili', 'embeat']) {
+test('直连源过滤部分结果后仍可继续分页，仅提供歌曲搜索', async () => {
+  const { a } = setup({ search: async () => ok([track]) });
+  a.S.source = 'migu'; await a.runSearch('歌'); assert.equal(a.ui.search.done, false);
+  for (const source of ['bilibili', 'embeat', 'kugou', 'migu']) {
     a.ui.search.q = ''; a.setSearchSource(source); a.toggleAlbum(); assert.equal(a.ui.search.album, false);
   }
 });
@@ -91,13 +116,13 @@ test('单曲循环下失败也跳到下一首', async () => {
 test('自动换源不采用异名或同名异歌手结果', async () => {
   const requested = [];
   const { a } = setup({ url: async p => { requested.push(p.source); throw new Error('无音源'); },
-    search: async () => ok([{ ...track, source: 'joox', name: '别的歌' }, { ...track, source: 'joox', artist: ['别人'] }]) });
+    search: async () => ok([{ ...track, source: 'kugou', name: '别的歌' }, { ...track, source: 'kugou', artist: ['别人'] }]) });
   a.setQueue([track], 0, false); await a.loadAndPlay(); assert.deepEqual(requested, ['netease']);
 });
 test('自动换源仍接受歌名和歌手匹配的结果', async () => {
   const { a } = setup({ url: async p => { if (p.source === 'netease') throw new Error('无音源'); return ok({ url: 'https://example.test/alt.mp3' }); },
-    search: async () => ok([{ ...track, source: 'joox' }]) });
-  a.setQueue([track], 0, false); await a.loadAndPlay(); assert.equal(a.currentTrack.value.source, 'joox'); assert.equal(a.audio.plays, 1);
+    search: async () => ok([{ ...track, source: 'kugou' }]) });
+  a.setQueue([track], 0, false); await a.loadAndPlay(); assert.equal(a.currentTrack.value.source, 'kugou'); assert.equal(a.audio.plays, 1);
 });
 test('过期搜索失败不隐藏新查询分页', async () => {
   const old = deferred(), fresh = deferred(); let count = 0;

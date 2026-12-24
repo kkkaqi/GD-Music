@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 /** 渲染进程唯一可用的桥：全部走 IPC，不暴露 Node 能力 */
 
 const invoke = (channel, payload) => ipcRenderer.invoke(channel, payload);
+// 在加载页面脚本时并行取一次状态，后续显式读取仍走 IPC。
+let firstState = invoke('state:load').catch(() => null);
 
 contextBridge.exposeInMainWorld('bridge', {
   recognition: {
@@ -39,8 +41,12 @@ contextBridge.exposeInMainWorld('bridge', {
     playlist: (params) => invoke('api:playlist', params),
   },
   state: {
-    load: () => invoke('state:load'),
-    save: (state) => invoke('state:save', state),
+    load: async () => {
+      const result = firstState;
+      firstState = null;
+      return (await result) ?? invoke('state:load');
+    },
+    save: (state, unliked) => invoke('state:save', { state, unliked }),
   },
   win: {
     beginGesture: params => invoke('win:begin-gesture', params),

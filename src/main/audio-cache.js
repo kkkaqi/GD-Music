@@ -4,8 +4,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { setImmediate: yieldToUI } = require('node:timers/promises');
 const { retryAfterMs } = require('./request-gate');
 const { audioExtension, AUDIO_EXTENSIONS } = require('./audio-format');
+const { publishAudio, retireLegacyPath, isAudioName, removeAudio } = require('./audio-files');
+const MAX_AUTO_RETRIES = 3;
+const qualities = require('../shared/qualities.json');
 const musicSources = require('../shared/music-sources.json');
 const canDownload = source => musicSources.find(s => s.value === source)?.download !== false;
 
@@ -13,6 +17,7 @@ const canDownload = source => musicSources.find(s => s.value === source)?.downlo
 class AudioCache {
   constructor(dir, resolver, fetcher = fetch) {
     this.dir = dir;
+    this.musicDir = path.join(dir, '音乐');
     this.resolver = resolver;
     this.fetcher = fetcher;
     this.inflight = new Map();
@@ -38,48 +43,111 @@ class AudioCache {
     try {
       const meta = JSON.parse(fs.readFileSync(path.join(this.dir, key + '.json'), 'utf8'));
       const ext = AUDIO_EXTENSIONS.has(meta.ext) ? meta.ext : 'audio';
-      const file = path.join(this.dir, key + '.' + ext);
-      if (!meta.size || fs.statSync(file).size !== meta.size) return null;
+      const named = isAudioName(meta.filename, ext);
+      if (!(meta.size > 0)) return null;
+      const candidates = [];
+      if (named) candidates.push(path.join(this.musicDir, meta.filename));
+      candidates.push(path.join(this.dir, key + '.' + ext));
+      // 早期迁移只修正了索引的格式，哈希路径上仍可能是 .mp3。
+      if (ext === 'flac') candidates.push(path.join(this.dir, key + '.mp3'));
+      const file = candidates.find(candidate => {
+        const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+        return stat?.isFile() && stat.size === meta.size;
+      });
+      if (!file) return null;
       // 兼容之前被服务器错误 MIME 标成 MP3 的无损缓存，无需重新下载。
-      if (ext === 'mp3' && Number(meta.br) > 320) {
+      if (file.endsWith('.mp3') && (ext === 'flac' || Number(meta.br) > 320)) {
         const prefix = Buffer.alloc(4);
         const fd = fs.openSync(file, 'r');
         try { fs.readSync(fd, prefix, 0, 4, 0); } finally { fs.closeSync(fd); }
-        if (audioExtension('', meta.type, ext, prefix) === 'flac') {
+        if (prefix.toString('ascii') === 'fLaC') {
           meta.ext = 'flac'; meta.type = 'audio/flac';
-        }
+        } else if (ext === 'flac') return null;
       }
       return { ...meta, file, url: `app://bundle/audio-cache/${key}`, cached: true };
     } catch { return null; }
   }
   lookup(p) { return this.read(this.key(p)); }
+  async organize(state) {
+    const entries = await fs.promises.readdir(this.dir).catch(err => {
+      if (err.code === 'ENOENT') return [];
+      throw err;
+    });
+    const legacy = new Map();
+    for (const file of entries) {
+      const match = /^([a-f0-9]{64})\.([a-z0-9]+)$/.exec(file);
+      if (!match || !AUDIO_EXTENSIONS.has(match[2])) continue;
+      if (!legacy.has(match[1])) legacy.set(match[1], []);
+      legacy.get(match[1]).push(file);
+    }
+    if (!legacy.size) return;
+    if (fs.lstatSync(this.musicDir, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+    const artists = new Map();
+    const collect = tracks => {
+      if (!Array.isArray(tracks)) return;
+      for (const t of tracks) {
+        if (t?.artist?.length) artists.set(t.source + ':' + t.id, t.artist);
+      }
+    };
+    for (const list of state.playlists || []) collect(list?.tracks);
+    collect(state.recent);
+    collect(state.queue);
+    collect(state.favorites);
+    for (const [key, files] of legacy) {
+      await yieldToUI();
+      const cached = this.read(key);
+      if (!cached || !cached.name || !AUDIO_EXTENSIONS.has(cached.ext)) continue;
+      const { file, url, cached: ready, ...meta } = cached;
+      const artist = meta.artist || artists.get(meta.source + ':' + meta.id);
+      try {
+        const move = path.dirname(file) === this.dir;
+        const target = move
+          ? publishAudio(this.musicDir, file, meta, { name: meta.name, artist }, path.join(this.dir, key + '.json'))
+          : file;
+        for (const name of files) {
+          const original = path.join(this.dir, name);
+          retireLegacyPath(original, target, meta.size, move && original === file);
+        }
+      } catch (error) {
+        // 保留旧索引，文件占用或目录暂时只读时仍可离线播放。
+        console.warn('整理本地音频失败', error.code);
+      }
+    }
+  }
   async resolve(p) { return this.lookup(p) || this.resolver(p, { refresh: p.refresh === true }); }
   ensure(p) {
-    if (!canDownload(p.source)) return Promise.reject(Error('Embeat 仅支持在线播放，不提供音频下载'));
+    if (!canDownload(p.source)) return Promise.reject(Error('该音源仅支持在线播放，不提供音频下载'));
     const key = this.key(p);
     const found = this.lookup(p);
     if (found) return Promise.resolve(found);
-    if (this.inflight.has(key)) return this.inflight.get(key);
+    if (this.inflight.has(key)) return this.inflight.get(key).task;
     const refresh = this.refreshWanted.delete(key);
-    const task = this.download(p, key, refresh).catch(err => {
-      if (!refresh && [403, 410].includes(err.status)) return this.download(p, key, true);
+    const controller = new AbortController();
+    const task = this.download(p, key, controller, refresh).catch(err => {
+      if (!controller.signal.aborted && !refresh && [403, 410].includes(err.status))
+        return this.download(p, key, controller, true);
+      throw err;
+    }).catch(err => {
+      // pipeline 将中断统一包装为 AbortError，保留原始原因以区分超时重试与主动取消。
+      if (controller.signal.aborted) throw controller.signal.reason;
       throw err;
     }).finally(() => this.inflight.delete(key));
-    this.inflight.set(key, task);
+    this.inflight.set(key, { task, controller });
     return task;
   }
-  async download(p, key, refresh = false) {
+  async download(p, key, controller, refresh) {
     const meta = await this.resolver(p, { background: true, refresh, onWait: ms => {
       this.waitUntil = ms ? this.now() + ms : 0;
       this.waitReason = ms ? '等待请求额度，稍后自动继续' : '';
     } });
+    controller.signal.throwIfAborted();
     if (!meta?.url || !/^https?:\/\//i.test(meta.url)) throw Error('暂无可用音源');
     fs.mkdirSync(this.dir, { recursive: true });
     const tmp = path.join(this.dir, key + '.part');
     const metaFile = path.join(this.dir, key + '.json');
-    const controller = new AbortController();
     // 只在持续无数据时超时；大体积无损或较慢连接仍可继续流式下载。
-    const timeout = setTimeout(() => controller.abort(new DOMException('音频下载长时间没有进度，请稍后重试', 'TimeoutError')),
+    const timeout = setTimeout(() => controller.abort(Object.assign(
+      new DOMException('音频下载长时间没有进度，请稍后重试', 'TimeoutError'), { retryable: true })),
       this.inactivityTimeoutMs);
     try {
       const res = await this.fetcher(meta.url, {
@@ -113,19 +181,18 @@ class AudioCache {
         size += chunk.length;
         cb(null, chunk);
       } });
-      try { await pipeline(Readable.fromWeb(res.body), limiter, fs.createWriteStream(tmp)); }
+      try { await pipeline(Readable.fromWeb(res.body), limiter, fs.createWriteStream(tmp), { signal: controller.signal }); }
       catch (err) {
         if (['ECONNRESET', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'].includes(err.code || err.cause?.code) ||
           ['AbortError', 'TimeoutError'].includes(err.name)) err.retryable = true;
         throw err;
       }
+      controller.signal.throwIfAborted();
       if (!size) throw Error('音频文件为空');
       if (expectedSize && size !== expectedSize) throw Object.assign(Error('音频文件下载不完整，请稍后重试'), { retryable: true });
       const ext = audioExtension(meta.url, type, 'audio', prefix);
-      fs.renameSync(tmp, path.join(this.dir, key + '.' + ext));
-      fs.writeFileSync(metaFile + '.part', JSON.stringify({ size, type: ext === 'flac' ? 'audio/flac' : type,
-        ext, name: p.name, br: meta.br || p.br, source: p.source, id: p.id }));
-      fs.renameSync(metaFile + '.part', metaFile);
+      publishAudio(this.musicDir, tmp, { size, type: ext === 'flac' ? 'audio/flac' : type,
+        ext, name: p.name, br: meta.br || p.br, source: p.source, id: p.id }, p, metaFile);
       return this.lookup(p);
     } finally {
       clearTimeout(timeout);
@@ -134,26 +201,59 @@ class AudioCache {
       }
     }
   }
-  syncFavorites(tracks, br = '320') {
+  syncFavorites(tracks, br = '320', unliked = null) {
     const valid = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.id != null);
     this.streamOnly = valid.filter(t => !canDownload(t.source)).length;
     this.wanted = new Map(valid.filter(t => canDownload(t.source)).map(t => {
-      const p = { source: t.source || 'netease', id: String(t.id), url_id: t.url_id, br, name: t.name };
+      const p = { source: t.source || 'netease', id: String(t.id), url_id: t.url_id, br, name: t.name, artist: t.artist };
       return [this.key(p), p];
     }));
     for (const key of this.refreshWanted) if (!this.wanted.has(key)) this.refreshWanted.delete(key);
     this.start();
+    if (unliked?.id == null || valid.some(t => (t.source || 'netease') === (unliked.source || 'netease')
+        && String(t.id) === String(unliked.id))) return;
+    let failure;
+    for (const { value } of qualities) {
+      const key = this.key({ ...unliked, br: value });
+      this.inflight.get(key)?.controller.abort(Object.assign(Error('已取消喜欢'), { unliked: true }));
+      this.failures.delete(key);
+      this.retries.delete(key);
+      try { removeAudio(this.dir, this.musicDir, key, unliked); }
+      catch (err) { failure = err; }
+    }
+    if (failure) throw failure;
   }
   start() {
-    if (this.worker) return;
+    if (this.worker) {
+      this.scanRequested = true;
+      return;
+    }
     this.worker = this.run().finally(() => {
       this.worker = null;
-      if ([...this.wanted].some(([key, p]) => !this.failures.has(key) && !this.lookup(p))) this.start();
+      // 只有扫描结束和清理任务之间又收到更新才需重跑。
+      if (this.scanRequested) this.start();
     });
   }
   async run() {
+    const ready = new Set();
     for (;;) {
-      const jobs = [...this.wanted].filter(([key, p]) => !this.failures.has(key) && !this.lookup(p));
+      if (this.scanRequested) ready.clear();
+      this.scanRequested = false;
+      const jobs = [];
+      let checked = 0;
+      for (const [key, p] of this.wanted) {
+        if (this.failures.has(key) || ready.has(key)) continue;
+        if (this.lookup(p)) {
+          ready.add(key);
+          this.retries.delete(key);
+        }
+        else jobs.push([key, p]);
+        if (++checked % 8 === 0) {
+          await yieldToUI();
+          if (this.scanRequested) break;
+        }
+      }
+      if (this.scanRequested) continue;
       if (!jobs.length) break;
       const now = this.now();
       const earliest = Math.min(...jobs.map(([key]) => this.retries.get(key)?.nextAt || 0));
@@ -173,13 +273,23 @@ class AudioCache {
       this.nextAttemptAt = now + 8000;
       try {
         await this.ensure(p);
+        ready.add(key);
         this.retries.delete(key);
       } catch (err) {
+        if (err.unliked) {
+          this.active = '';
+          continue;
+        }
         if (err.retryable || err.status === 429 || (err.status >= 500 && err.status < 600)) {
           const attempts = (this.retries.get(key)?.attempts || 0) + 1;
           const delay = Math.max(err.retryAfterMs || 0, Math.min(300000, 30000 * 2 ** Math.min(attempts - 1, 4)));
           this.pauseUntil = this.now() + delay;
-          this.retries.set(key, { attempts, nextAt: this.pauseUntil, message: err.message });
+          if (attempts > MAX_AUTO_RETRIES) {
+            this.retries.delete(key);
+            this.failures.set(key, err.message);
+          } else {
+            this.retries.set(key, { attempts, nextAt: this.pauseUntil, message: err.message });
+          }
         } else this.failures.set(key, err.message);
       }
       this.nextAttemptAt = Math.max(this.nextAttemptAt, this.now() + 8000);
@@ -188,7 +298,7 @@ class AudioCache {
     this.waitUntil = 0;
     this.waitReason = '';
   }
-  async idle() { await this.worker; }
+  async idle() { while (this.worker) await this.worker; }
   retry() {
     for (const key of this.failures.keys()) if (this.wanted.has(key)) this.refreshWanted.add(key);
     this.failures.clear();
@@ -201,7 +311,7 @@ class AudioCache {
       else if (this.failures.has(key)) failed++;
       else if (this.retries.has(key)) retrying++;
     }
-    return { total: this.wanted.size, ready, failed, retrying, streamOnly: this.streamOnly, active: this.active, directory: this.dir,
+    return { total: this.wanted.size, ready, failed, retrying, streamOnly: this.streamOnly, active: this.active, directory: this.musicDir,
       waitSeconds: Math.max(0, Math.ceil((this.waitUntil - this.now()) / 1000)), waitReason: this.waitReason };
   }
   async serve(request) {

@@ -26,9 +26,9 @@ test('刷新链接仍加载失败时自动匹配同曲其他源，不采用异�
     return play();
   };
   a.audio.emit('error');await tick();
-  assert.equal(a.currentTrack.value.source,'tencent');assert.equal(a.currentTrack.value.name,track.name);
+  assert.equal(a.currentTrack.value.source,'kugou');assert.equal(a.currentTrack.value.name,track.name);
   assert.equal(a.audio.paused,false);assert.equal(calls.filter(p=>p.source==='netease'&&p.refresh).length,1);
-  assert.deepEqual(searches,['tencent']);
+  assert.deepEqual(searches,['kugou']);
 });
 
 test('暂停状态的媒体错误恢复后仍暂停，失败也不自动跳歌',async()=>{

@@ -103,9 +103,9 @@ app.whenReady().then(async () => {
     const js = code => wc.executeJavaScript(code);
     assert.equal(await js("document.querySelector('select[title=音乐源] option[value=ytmusic]').textContent.includes('未开放')"), false);
     assert.deepEqual(await js("Array.from(document.querySelectorAll('select[title=音乐源] option'), o=>o.value)"),
-      ['netease','tencent','kuwo','tidal','qobuz','joox','bilibili','apple','ytmusic','embeat']);
+      ['netease','kugou','migu','streetvoice','audius','tidal','qobuz','bilibili','apple','ytmusic','embeat']);
     assert.equal(await js("document.querySelector('select[title=音乐源]').textContent.includes('未开放')"), false);
-    checks.push('ten website sources available in selector');
+    checks.push('GD and direct sources available in selector');
     const waitFor = async expression => {
       for (let i = 0; i < 100; i++) {
         if (await js(expression)) return;
@@ -526,7 +526,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(resolutionCalls.filter(call=>call.id==='recovery-refresh').map(call=>call.refresh),[false,true]);
     checks.push('real decoder error refreshes same source once');
     await wc.executeJavaScript("smokeHarness.setQueue([{id:'recovery-alt',name:'媒体换源测试',source:'netease',artist:['测试']}],0,false);smokeHarness.loadAndPlay(true)",true);
-    await waitFor('smokeHarness.currentTrack.value.source==="tencent" && !smokeHarness.audio.paused');
+    await waitFor('smokeHarness.currentTrack.value.source==="kugou" && !smokeHarness.audio.paused');
     assert.equal(resolutionCalls.filter(call=>call.id==='recovery-alt'&&call.source==='netease').length,2);
     checks.push('real decoder failure switches matched source after refresh fails');
     await js("smokeHarness.setQueue([{id:'recovery-paused',name:'暂停恢复测试',source:'netease',artist:['测试']}],0,false);smokeHarness.loadAndPlay(false)");
@@ -548,7 +548,7 @@ app.whenReady().then(async () => {
     checks.push('streaming uses current website referer');
     await js('smokeHarness.clearQueue()');
     const beforeAudioDownload = chromiumRequests;
-    await js("smokeHarness.S.favorites=[{id:'offline',source:'netease',name:'离线测试'}];smokeHarness.S.quality='320';smokeHarness.persist()");
+    await js("smokeHarness.S.favorites=[{id:'offline',source:'netease',name:'离线测试',artist:[]}];smokeHarness.S.quality='320';smokeHarness.persist()");
     await waitFor("window.bridge.audio.status().then(r=>r.data.ready===1)");
     assert.ok(chromiumRequests > beforeAudioDownload, '音频下载必须使用 Chromium 通道');
     const requestCountBeforeExport = playbackReferers.length;
@@ -569,6 +569,16 @@ app.whenReady().then(async () => {
     await waitFor('!smokeHarness.audio.paused && smokeHarness.audio.currentTime>=60');
     checks.push('favorites download then offline local audio and seek');
     await js('smokeHarness.clearQueue()');
+    await js("Array.from(document.querySelectorAll('.menu-item')).find(b=>b.textContent.includes('我喜欢的音乐')).click()");
+    await waitFor("!!document.querySelector('.coll-info input[type=checkbox]')");
+    assert.equal(await js("document.querySelector('.coll-info input[type=checkbox]').checked"), false);
+    // 离线测试曲目属于独立的播放测试实例，窗口自身负责验证开关持久化。
+    await js("smokeHarness.S.deleteOnUnlike=true;smokeHarness.toggleLike(smokeHarness.S.favorites[0])");
+    await waitFor("window.bridge.audio.status().then(r=>r.data.total===0)");
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'audio-cache', '音乐')), []);
+    assert.deepEqual(fs.readFileSync(manualDownload.data.filePath), wav);
+    await js("document.querySelector('.coll-info input[type=checkbox]').click()");
+    checks.push('opt-in unlike clears audio cache and preserves manual export');
     assert.deepEqual(rendererErrors, [], '渲染进程不应出现跨窗口数据克隆等错误');
     await js("document.querySelector('button[title=新建歌单]').click()");
     await waitFor("!!document.querySelector('.modal input')");
@@ -578,6 +588,7 @@ app.whenReady().then(async () => {
       try {
         assert.ok(nativeTray.isDestroyed(), '正常退出时必须移除托盘图标');
         const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+        assert.equal(saved.deleteOnUnlike, true);
         assert.ok(saved.playlists.some(p => p.name === '托盘退出保存测试'), '从托盘立即退出也必须保存最新歌单');
         checks.push('tray quit removes native icon and flushes latest renderer state');
         console.log('ELECTRON_SMOKE_PASS', JSON.stringify(checks));

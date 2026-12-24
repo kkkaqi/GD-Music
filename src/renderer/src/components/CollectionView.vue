@@ -5,6 +5,7 @@ import Icon from './Icon.vue';
 import TrackList from './TrackList.vue';
 import {
   S,
+  persist,
   ui,
   collectionTracks,
   collectionMeta,
@@ -139,6 +140,11 @@ function playAt(i) {
           <span v-if="downloads.failed"> · {{ downloads.failed }} 首失败 <button class="link-btn" @click="retryDownloads">重试</button></span>
           · <button class="link-btn" @click="Api.audio.folder()">打开音频文件夹</button>
         </div>
+        <label v-if="spec.type === 'favorites'" class="chk coll-meta"
+               title="仅删除此后取消喜欢的歌曲在应用内下载的所有音质，保留单独另存的文件">
+          <input v-model="S.deleteOnUnlike" type="checkbox" @change="persist()" />
+          取消喜欢时自动删除本地音频
+        </label>
         <div class="coll-actions">
           <button class="btn primary" @click="playAll"><Icon name="play" />播放全部</button>
           <button class="btn ghost" @click="queueAll"><Icon name="list" />加入队列</button>

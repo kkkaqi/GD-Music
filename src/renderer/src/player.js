@@ -24,9 +24,16 @@ let lyricToken = 0;
 let skipTimer = null;
 let pendingSeek = null;
 let playback = null;
+let hls = null;
+
+function stopHls() {
+  hls?.destroy();
+  hls = null;
+}
 
 function cancelPendingPlayback() {
   ++playToken;
+  stopHls();
   ++lyricToken;
   clearTimeout(skipTimer);
   skipTimer = null;
@@ -60,10 +67,25 @@ function restorePosition() {
 
 async function useSource(url, token, autoPlay, position) {
   if (token !== playToken) return;
+  stopHls();
   if (playback) playback.mediaFailed = false;
   pendingSeek = { token, position };
-  audio.src = url;
-  audio.load();
+  if (playback?.track.source === 'streetvoice') {
+    const { default: Hls } = await import('hls.js/dist/hls.light.mjs');
+    if (token !== playToken) return;
+    const stream = hls = new Hls({ enableWorker: false });
+    stream.on(Hls.Events.ERROR, (_event, data) => {
+      if (data.fatal && hls === stream && token === playToken) {
+        audio.dispatchEvent(new Event('error'));
+        stopHls();
+      }
+    });
+    stream.loadSource(url);
+    stream.attachMedia(audio);
+  } else {
+    audio.src = url;
+    audio.load();
+  }
   restorePosition();
   if (autoPlay) {
     try { await audio.play(); }
@@ -162,6 +184,7 @@ async function loadTrackSource(track, context, refresh = false) {
 function failPlayback(context, error, delay) {
   if (context.token !== playToken) return;
   context.failed = true;
+  stopHls();
   audio.removeAttribute('src');
   player.buffering = false;
   player.playing = false;

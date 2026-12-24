@@ -778,6 +778,11 @@ svg {
   animation: viewIn 0.3s var(--ease);
 }
 
+/* 首屏直接可见，后续切换页面仍保留过渡。 */
+.view.initial-discover {
+  animation: none;
+}
+
 @keyframes viewIn {
   from {
     opacity: 0;
@@ -1468,6 +1473,10 @@ body:not(.playing) .trow.current .c-idx .num {
   color: var(--txt-2);
   margin-bottom: 4px;
   line-height: 1.5;
+}
+
+.coll-info .chk {
+  width: fit-content;
 }
 
 .coll-actions {

@@ -24,7 +24,9 @@ const { pathToFileURL } = require('node:url');
 const api = require('./api');
 const store = require('./store');
 const { AudioCache } = require('./audio-cache');
+const { audioName } = require('./audio-files');
 let audioCache;
+let libraryState;
 const { WebsiteApi } = require('./website-api');
 let websiteApi;
 const { DesktopLyrics } = require('./desktop-lyrics');
@@ -300,8 +302,8 @@ ipcMain.handle('api:url', wrap((params) => audioCache.resolve(params)));
 ipcMain.handle('audio:status', wrap(async () => audioCache.status()));
 ipcMain.handle('audio:retry', wrap(async () => { audioCache.retry(); return audioCache.status(); }));
 ipcMain.handle('audio:folder', wrap(async () => {
-  fs.mkdirSync(audioCache.dir, { recursive: true });
-  await shell.openPath(audioCache.dir);
+  fs.mkdirSync(audioCache.musicDir, { recursive: true });
+  await shell.openPath(audioCache.musicDir);
   return true;
 }));
 ipcMain.handle('api:pic', wrap(api.pic));
@@ -309,12 +311,17 @@ ipcMain.handle('api:lyric', wrap(api.lyric));
 ipcMain.handle('api:quota', wrap(async () => api.quota()));
 ipcMain.handle('api:playlist', wrap(api.playlist));
 
-ipcMain.handle('state:load', wrap(async () => store.load()));
+// 首屏和后台下载共享同一份状态。启动期间的收藏变动也必须以最新保存为准。
+function currentLibrary() {
+  return libraryState ??= store.load();
+}
+ipcMain.handle('state:load', wrap(async () => currentLibrary()));
 ipcMain.handle(
   'state:save',
-  wrap(async (state) => {
+  wrap(async ({ state, unliked }) => {
+    libraryState = state;
     store.save(state);
-    audioCache.syncFavorites(state.favorites, state.quality);
+    audioCache.syncFavorites(state.favorites, state.quality, state.deleteOnUnlike === true ? unliked : null);
     return true;
   })
 );
@@ -436,13 +443,9 @@ ipcMain.handle(
 ipcMain.handle(
   'file:download-track',
   wrap(async ({ source, id, url_id, br = '320', name = 'track', artist = '' }) => {
-    const meta = await audioCache.ensure({ source, id, url_id, br, name });
+    const meta = await audioCache.ensure({ source, id, url_id, br, name, artist });
     const ext = meta.ext;
-    const safe = (s) =>
-      String(s || '')
-        .replace(/[\\/:*?"<>|]/g, '_')
-        .trim();
-    const base = [safe(artist), safe(name)].filter(Boolean).join(' - ') || 'track';
+    const base = audioName({ name, artist });
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       title: '下载歌曲',
       defaultPath: `${base}.${ext}`,
@@ -464,6 +467,19 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     const userData = app.getPath('userData');
+    store.init(userData);
+    audioCache = new AudioCache(path.join(userData, 'audio-cache'), api.trackUrl, (url, options) => net.fetch(url, options));
+    serveRenderer();
+    createWindow();
+    const mainWindow = win;
+    mainWindow.once('ready-to-show', () => {
+      setImmediate(() => {
+        if (mainWindow.isDestroyed() || quitPending) return;
+        const saved = currentLibrary();
+        audioCache.syncFavorites(saved.favorites, saved.quality);
+        audioCache.organize(saved).catch(err => console.warn('整理本地音频失败', err.message));
+      });
+    });
     api.initCache(path.join(userData, 'api-cache'));
     websiteApi = new WebsiteApi({ WebContentsView, session });
     api.setWebsiteRequester(params => websiteApi.request(params));
@@ -476,12 +492,6 @@ if (!gotLock) {
       }
       callback({ requestHeaders });
     });
-    store.init(userData);
-    audioCache = new AudioCache(path.join(userData, 'audio-cache'), api.trackUrl, (url, options) => net.fetch(url, options));
-    const saved = store.load();
-    audioCache.syncFavorites(saved.favorites, saved.quality);
-
-    serveRenderer();
     musicRecognition = new MusicRecognition({
       BrowserWindow, WebContentsView, Menu, desktopCapturer,
       preload: path.join(__dirname, 'recognition-preload.js'),
@@ -492,7 +502,6 @@ if (!gotLock) {
         win?.webContents.send('recognition:result', query);
       },
     });
-    createWindow();
     desktopLyrics = new DesktopLyrics({ BrowserWindow, screen,
       file: path.join(userData, 'desktop-lyrics.json'),
       url: DEV_MODE ? DEV_URL + '/desktop-lyrics.html' : 'app://bundle/desktop-lyrics.html',

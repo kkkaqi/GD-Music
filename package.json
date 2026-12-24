@@ -1,6 +1,6 @@
 {
   "name": "gd-music-desktop",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "private": true,
   "description": "GD Music —— 基于 Electron + Vue 3 的桌面音乐播放器",
   "main": "src/main/main.js",
@@ -23,7 +23,11 @@
     "electron": "^45.0.0",
     "electron-builder": "26.15.3",
     "esbuild": "^0.28.2",
+    "hls.js": "^1.7.5",
     "vite": "^8.3.5",
     "vue": "^3.5.44"
+  },
+  "dependencies": {
+    "node-html-parser": "^7.0.1"
   }
 }

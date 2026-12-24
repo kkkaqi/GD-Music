@@ -35,7 +35,7 @@ export const Api = {
         return null;
       }
     },
-    save: (s) => b.state.save(s),
+    save: (s, unliked) => b.state.save(s, unliked),
   },
   app: {
     info: () => call(b.app.info, undefined, '读取应用信息'),

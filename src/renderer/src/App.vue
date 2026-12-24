@@ -13,7 +13,7 @@ import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
 import WindowFrame from './components/WindowFrame.vue';
 
-import { S, ui, loadState, goDiscover, refreshQuota, currentTrack, coverUrl, serialize } from './store';
+import { S, ui, loadState, goDiscover, currentTrack, coverUrl, serialize } from './store';
 import { player, audio, togglePlay, next, prev, nudge, setVolume } from './player';
 import { menu, modal, closeMenu, resolveModal, focusSearchEl } from './ui';
 import { Api } from './api';
@@ -119,7 +119,7 @@ async function boot() {
     player.position = S.lastTime || 0;
   }
   goDiscover();
-  refreshQuota();
+  ui.libraryLoaded = true;
 }
 
 onMounted(() => {

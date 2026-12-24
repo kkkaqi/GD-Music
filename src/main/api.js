@@ -17,7 +17,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { RequestGate, retryAfterMs } = require('./request-gate');
 const musicSources = require('../shared/music-sources.json');
-const websiteSources = new Set([...musicSources.map(s => s.value), 'spotify']);
+const direct = require('./direct-music');
+const directSources = new Set(musicSources.filter(s => s.direct).map(s => s.value));
+// 旧收藏和播放队列继续用原来的平台 ID，不能按新菜单位置重新解释。
+const websiteSources = new Set([...musicSources.filter(s => !s.direct).map(s => s.value), 'spotify', 'tencent', 'kuwo', 'joox']);
 const gate = new RequestGate();
 
 const BASE = 'https://music-api.gdstudio.xyz/api.php';
@@ -140,6 +143,11 @@ async function request(params, ttl, options = {}, transport = null) {
     return disk.value;
   }
   const task = (async () => {
+    if (directSources.has(params.source)) {
+      const data = await direct.request(params);
+      if (cacheable(params, data)) remember(key, ttl, data);
+      return data;
+    }
     await gate.acquire(options);
     stats.requests++;
     const url = `${BASE}?${query}`;
@@ -223,6 +231,7 @@ function normalizeTrack(item, source) {
 
 async function search({ source = 'netease', name, count = 20, pages = 1, album = false }) {
   if (!name || !String(name).trim()) throw new Error('请输入搜索关键词');
+  if (album && directSources.has(source)) throw new Error('该音源仅支持歌曲搜索');
   const src = album && !websiteRequester ? `${source}_album` : source;
   const data = await request(
     { types: album && websiteRequester ? 'search_album' : 'search', source: src, name: String(name).trim(), count, pages },

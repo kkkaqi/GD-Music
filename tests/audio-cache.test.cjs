@@ -4,6 +4,84 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { AudioCache } = require('../src/main/audio-cache');
+const { audioName } = require('../src/main/audio-files');
+
+test('按歌名和歌手命名，重复曲目不覆盖，下载目录只展示音频', async t => {
+  const cache = make(t);
+  const song = { ...track, name: '晴天: Live?', artist: ['甲', '乙'] };
+  const second = { ...song, id: '456' };
+  cache.syncFavorites([song, second]);
+  await cache.idle();
+  assert.equal(path.basename(cache.lookup(song).file), '晴天 Live - 甲、乙.mp3');
+  assert.equal(path.basename(cache.lookup(second).file), '晴天 Live - 甲、乙 (2).mp3');
+  assert.equal(fs.readdirSync(cache.status().directory).length, 2);
+  assert.equal(audioName({name: 'CON'}), '_CON');
+  assert.equal(audioName({name: '歌', artist: '甲/乙'}), '歌 - 甲、乙');
+});
+
+test('旧下载按歌名和歌手移动到音乐目录，重复整理不产生副本', async t => {
+  const cache = make(t);
+  const key = cache.key(track);
+  const original = path.join(cache.dir, key + '.mp3');
+  fs.writeFileSync(original, 'music');
+  fs.writeFileSync(path.join(cache.dir, key + '.json'), JSON.stringify({
+    ...track, size: 5, type: 'audio/mpeg', ext: 'mp3', name: '晴天',
+  }));
+  const state = { favorites: [{ ...track, artist: ['甲'] }, { ...track, source: 'other', artist: ['乙'] }] };
+  await cache.organize(state);
+  await cache.organize(state);
+  assert.deepEqual(fs.readdirSync(cache.musicDir), ['晴天 - 甲.mp3']);
+  assert.equal(fs.existsSync(original), false);
+  assert.equal(await (await cache.serve(new Request(cache.lookup(track).url))).text(), 'music');
+});
+
+test('FLAC 索引和旧 MP3 路径不一致时离线恢复，已有硬链接只保留音乐目录的文件', async t => {
+  let requests = 0;
+  const cache = make(t, async () => { requests++; throw Error('offline'); });
+  fs.mkdirSync(cache.musicDir);
+  const tracks = ['已整理', '未整理', '同大小不同文件'].map((name, id) => ({ ...track, name, id, br: '999' }));
+  const originals = [];
+  for (const song of tracks) {
+    const key = cache.key(song);
+    const filename = song.name + '.flac';
+    const original = path.join(cache.dir, key + '.mp3');
+    originals.push(original);
+    fs.writeFileSync(original, 'fLaC1234');
+    fs.writeFileSync(path.join(cache.dir, key + '.json'), JSON.stringify({
+      ...song, ext: 'flac', type: 'audio/flac', size: 8, filename,
+    }));
+    if (song.id === 0) fs.linkSync(original, path.join(cache.musicDir, filename));
+    if (song.id === 2) fs.writeFileSync(path.join(cache.musicDir, filename), 'fLaC5678');
+  }
+  cache.syncFavorites(tracks, '999');
+  await Promise.all([cache.idle(), cache.organize({ favorites: tracks })]);
+  await cache.organize({});
+  assert.equal(requests, 0);
+  assert.equal(cache.status().ready, 3);
+  assert.equal(fs.readdirSync(cache.musicDir).length, 3);
+  assert.deepEqual(originals.map(file => fs.existsSync(file)), [false, false, true]);
+  assert.equal(fs.readFileSync(cache.lookup(tracks[1]).file, 'utf8'), 'fLaC1234');
+  assert.equal(fs.readFileSync(originals[2], 'utf8'), 'fLaC1234');
+});
+
+test('持续临时错误最多自动重试三次，重复保存不会重新触发，手动重试可恢复', async t => {
+  let calls = 0;
+  const cache = make(t, async () => {
+    if (++calls <= 4) return new Response('', { status: 503 });
+    return new Response('ok', { headers: { 'Content-Type': 'audio/mpeg' } });
+  });
+  cache.syncFavorites([track]);
+  await cache.idle();
+  cache.syncFavorites([track]);
+  await cache.idle();
+  assert.equal(calls, 4);
+  assert.equal(cache.status().retrying, 0);
+  assert.equal(cache.status().failed, 1);
+  assert.equal(cache.status().waitSeconds, 0);
+  cache.retry();
+  await cache.idle();
+  assert.equal(cache.status().ready, 1);
+});
 
 test('Embeat 按官网仅在线播放，收藏跳过音频下载并明确计数', async t => {
   let calls = 0;
@@ -33,6 +111,97 @@ test('HTTP 音频不发送 HTTPS Referer，避免 Chromium 在发出请求前拒
   assert.equal((await cache.ensure(track)).size, 5);
 });
 const track = { source: 'netease', id: '123', br: '320' };
+
+test('启动时分批检查已缓存的收藏，每首只检查一次', async t => {
+  const cache = make(t);
+  const tracks = Array.from({ length: 55 }, (_, id) => ({ ...track, id }));
+  let reads = 0;
+  cache.lookup = () => { reads++; return { cached: true }; };
+  cache.syncFavorites(tracks);
+  assert.ok(reads < tracks.length);
+  await cache.idle();
+  assert.equal(reads, tracks.length);
+});
+
+test('分批检查中修改收藏后只处理最新列表', async t => {
+  const cache = make(t);
+  const jobs = [];
+  cache.ensure = async p => { jobs.push(p.id); };
+  cache.syncFavorites(Array.from({ length: 50 }, (_, id) => ({ ...track, id })));
+  cache.syncFavorites([track]);
+  await cache.idle();
+  assert.deepEqual(jobs, [track.id]);
+});
+test('默认保留缓存，显式取消只删除对应音源所有音质及旧文件', async t => {
+  const cache = make(t);
+  const song = { ...track, name: '同名', artist: ['歌手'] };
+  const other = { ...song, source: 'kugou' };
+  const high = { ...song, br: '999' };
+  cache.syncFavorites([song, other]);
+  await cache.idle();
+  const file = cache.lookup(song).file;
+  const legacy = path.join(cache.dir, cache.key(song) + '.mp3');
+  fs.linkSync(file, legacy);
+  const highFile = (await cache.ensure(high)).file;
+  cache.syncFavorites([]);
+  await cache.idle();
+  assert.ok(cache.lookup(song) && cache.lookup(high));
+  cache.syncFavorites([other], '320', song);
+  await cache.idle();
+  for (const name of [file, highFile, legacy, path.join(cache.dir, cache.key(song) + '.json')]) {
+    assert.equal(fs.existsSync(name), false);
+  }
+  assert.ok(cache.lookup(other));
+});
+
+test('索引路径越界或音频大小已变化时保留文件并报告错误', async t => {
+  const cache = make(t);
+  const song = await cache.ensure(track);
+  const index = path.join(cache.dir, cache.key(track) + '.json');
+  const original = JSON.parse(fs.readFileSync(index, 'utf8'));
+  const other = path.join(cache.dir, 'other.mp3');
+  fs.copyFileSync(song.file, other);
+  fs.writeFileSync(index, JSON.stringify({ ...original, filename: '../other.mp3' }));
+  assert.throws(() => cache.syncFavorites([], '320', track), /路径无效/);
+  assert.ok(fs.existsSync(other));
+  fs.writeFileSync(index, JSON.stringify(original));
+  fs.appendFileSync(song.file, 'changed');
+  assert.throws(() => cache.syncFavorites([], '320', track), /已被替换/);
+  assert.ok(fs.existsSync(song.file));
+  await cache.idle();
+});
+
+test('取消喜欢不会让已开始解析的任务写回或重试，再次喜欢可正常下载', async t => {
+  const cache = make(t);
+  let finish;
+  cache.resolver = () => new Promise(resolve => { finish = resolve; });
+  cache.syncFavorites([track]);
+  cache.syncFavorites([], '320', track);
+  finish({ url: 'https://example.test/late' });
+  await cache.idle();
+  assert.deepEqual(fs.readdirSync(cache.dir), []);
+  assert.equal(cache.retries.size + cache.failures.size, 0);
+  cache.resolver = async () => ({ url: 'https://example.test/new' });
+  cache.syncFavorites([track]);
+  await cache.idle();
+  assert.ok(cache.lookup(track));
+});
+
+test('取消喜欢时中止音频流并移除临时文件', async t => {
+  let started;
+  const ready = new Promise(resolve => { started = resolve; });
+  const cache = make(t, async (_, options) => new Response(new ReadableStream({
+    pull() { started(options.signal); },
+  })));
+  cache.syncFavorites([track]);
+  const signal = await ready;
+  cache.syncFavorites([], '320', track);
+  await cache.idle();
+  assert.ok(signal.aborted);
+  assert.deepEqual(fs.readdirSync(cache.dir), []);
+  assert.equal(cache.retries.size + cache.failures.size, 0);
+});
+
 function make(t, fetcher = async () => new Response('audio-bytes', { headers: { 'Content-Type': 'audio/mpeg' } })) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gd-audio-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

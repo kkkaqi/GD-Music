@@ -1,11 +1,12 @@
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue';
 import Icon from './Icon.vue';
-import { S, CURATED, searchCurated, coverUrl, openCollection, refreshQuota, ui } from '../store';
+import { S, CURATED, searchCurated, coverUrl, openCollection, refreshQuota, ui, savedCardCover, saveCardCover } from '../store';
 import { toast } from '../ui';
 import { setQueue, loadAndPlay } from '../player';
 
 const covers = reactive({});
+const firstView = !ui.libraryLoaded;
 const cards = ref([]);
 let io = null;
 
@@ -33,11 +34,29 @@ function imageLoads(url) {
 
 function loadCover(kw) {
   if (covers[kw] || pending.has(kw) || disposed) return;
+  const saved = savedCardCover(S.source, kw);
+  if (saved) {
+    covers[kw] = saved;
+    return;
+  }
   pending.add(kw);
   queue.push(kw);
   pump();
 }
 
+function coverFailed(kw, event) {
+  const url = covers[kw];
+  if (!url || event.target.getAttribute('src') !== url) return;
+  delete covers[kw];
+  saveCardCover(S.source, kw, '');
+  // 同一张卡片仅重试一次，避免坏链接反复请求。
+  if (!retried.has(kw)) {
+    retried.add(kw);
+    loadCover(kw);
+  }
+}
+
+const retried = new Set();
 async function pump() {
   if (working) return;
   working = true;
@@ -51,7 +70,10 @@ async function pump() {
         if (disposed || version !== generation) break;
         const url = await coverUrl(track);
         if (url && await imageLoads(url)) {
-          if (!disposed && version === generation) covers[kw] = url;
+          if (!disposed && version === generation) {
+            covers[kw] = url;
+            saveCardCover(source, kw, url);
+          }
           break;
         }
       }
@@ -66,7 +88,7 @@ async function pump() {
 }
 
 function observeAll() {
-  if (!io) return;
+  if (!io || !ui.libraryLoaded) return;
   cards.value.forEach((c) => c && io.observe(c));
 }
 
@@ -82,7 +104,6 @@ onMounted(() => {
     { rootMargin: '260px' }
   );
   observeAll();
-  refreshQuota();
 });
 
 onBeforeUnmount(() => {
@@ -93,10 +114,11 @@ onBeforeUnmount(() => {
 });
 
 watch(
-  () => S.source,
+  [() => S.source, () => ui.libraryLoaded],
   () => {
     generation++;
     pending.clear();
+    retried.clear();
     Object.keys(covers).forEach((k) => delete covers[k]);
     queue.length = 0;
     observeAll();
@@ -153,7 +175,7 @@ void ui;
 </script>
 
 <template>
-  <section class="view">
+  <section class="view" :class="{ 'initial-discover': firstView }">
     <div class="hero">
       <div class="hero-glow"></div>
       <div class="hero-inner">
@@ -197,7 +219,7 @@ void ui;
         @click="openCurated(c)"
       >
         <div class="card-art">
-          <img v-if="covers[c.kw]" :src="covers[c.kw]" alt="" @error="delete covers[c.kw]" />
+          <img v-if="covers[c.kw]" :src="covers[c.kw]" alt="" @error="coverFailed(c.kw, $event)" />
           <div v-else class="card-ph card-fallback"><Icon name="music" /><strong>{{ c.title }}</strong><small>{{ c.sub }}</small></div>
           <span class="card-play"><Icon name="play" /></span>
         </div>

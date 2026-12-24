@@ -1,0 +1,7 @@
+[
+  { "value": "128", "label": "标准", "desc": "128K" },
+  { "value": "192", "label": "较高", "desc": "192K" },
+  { "value": "320", "label": "高品", "desc": "320K" },
+  { "value": "740", "label": "16bit 无损", "desc": "FLAC" },
+  { "value": "999", "label": "24bit 无损", "desc": "FLAC" }
+]

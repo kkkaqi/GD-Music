@@ -8,13 +8,7 @@ import musicSources from '../../shared/music-sources.json';
 
 export const SOURCES = musicSources;
 
-export const QUALITIES = [
-  { value: '128', label: '标准', desc: '128K' },
-  { value: '192', label: '较高', desc: '192K' },
-  { value: '320', label: '高品', desc: '320K' },
-  { value: '740', label: '16bit 无损', desc: 'FLAC' },
-  { value: '999', label: '24bit 无损', desc: 'FLAC' },
-];
+export { default as QUALITIES } from '../../shared/qualities.json';
 
 export const CURATED = [
   { title: '华语流行', kw: '华语流行', sub: '热歌精选' },
@@ -40,6 +34,7 @@ const DEFAULTS = {
   mode: 'order',
   source: 'netease',
   favorites: [],
+  deleteOnUnlike: false,
   recent: [],
   playlists: [],
   queue: [],
@@ -52,6 +47,7 @@ const DEFAULTS = {
 export const S = reactive({ ...DEFAULTS });
 
 export const ui = reactive({
+  libraryLoaded: false,
   view: 'discover',
   collection: null,
   search: { q: '', source: 'netease', album: false, page: 0, tracks: [], done: true, ran: false, loading: false },
@@ -78,6 +74,25 @@ export const fmtTime = (sec) => {
 
 const picCache = new Map();
 export const cardTracks = new Map();
+
+// 首页只复用已成功显示过的封面地址。歌曲列表仍按原来的有效期获取。
+export function savedCardCover(source, kw) {
+  try {
+    const entry = JSON.parse(localStorage.getItem('card-cover:' + source + ':' + kw));
+    if (entry?.expires > Date.now() && /^https:\/\//i.test(entry.url)) return entry.url;
+  } catch { /* 存储不可用时正常加载 */ }
+  return '';
+}
+
+export function saveCardCover(source, kw, url) {
+  const key = 'card-cover:' + source + ':' + kw;
+  try {
+    if (!url) localStorage.removeItem(key);
+    else if (/^https:\/\//i.test(url)) {
+      localStorage.setItem(key, JSON.stringify({ url, expires: Date.now() + 24 * 3600 * 1000 }));
+    }
+  } catch { /* 存储空间不足不影响首页 */ }
+}
 
 export async function coverUrl(track, size = '500') {
   if (!track) return '';
@@ -113,6 +128,7 @@ export function serialize() {
     mode: S.mode,
     source: S.source,
     favorites: S.favorites,
+    deleteOnUnlike: S.deleteOnUnlike,
     recent: S.recent,
     playlists: S.playlists,
     queue: S.queue,
@@ -124,13 +140,16 @@ export function serialize() {
 }
 
 let saveTimer = null;
+function saveNow(unliked) {
+  clearTimeout(saveTimer);
+  // IPC 走结构化克隆，reactive 代理必须先转成普通对象
+  const plain = JSON.parse(JSON.stringify(serialize()));
+  return Api.state.save(plain, unliked);
+}
+
 export function persist() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    // IPC 走结构化克隆，reactive 代理必须先转成普通对象
-    const plain = JSON.parse(JSON.stringify(serialize()));
-    Api.state.save(plain);
-  }, 400);
+  saveTimer = setTimeout(saveNow, 400);
 }
 
 export async function loadState() {
@@ -141,6 +160,7 @@ export async function loadState() {
     'mode',
     'source',
     'favorites',
+    'deleteOnUnlike',
     'recent',
     'playlists',
     'queue',
@@ -150,6 +170,7 @@ export async function loadState() {
   ]) {
     if (saved[k] !== undefined && saved[k] !== null) S[k] = saved[k];
   }
+  if (!SOURCES.some(s => s.value === S.source)) S.source = 'kugou';
   if (typeof saved.volume === 'number') S.volume = saved.volume;
   S.lastTrack = saved.lastTrack || null;
   if (!S.queue.length && S.lastTrack) S.queue = [{ ...S.lastTrack }];
@@ -169,8 +190,15 @@ export function toggleLike(track) {
   const k = keyOf(track);
   const i = S.favorites.findIndex((t) => keyOf(t) === k);
   if (i >= 0) {
-    S.favorites.splice(i, 1);
+    const [removed] = S.favorites.splice(i, 1);
     toast('已取消喜欢');
+    if (S.deleteOnUnlike === true) {
+      // 随本次操作发送，避免连续取消或立即切换设置时被去抖合并。
+      saveNow({ source: removed.source, id: removed.id }).then(result => {
+        if (!result?.ok) toast('已取消喜欢，部分本地音频未能删除', 'err');
+      }).catch(() => toast('取消喜欢后保存失败', 'err'));
+      return isLiked(track);
+    }
   } else {
     S.favorites.unshift({ ...track });
     toast('已加入我喜欢的音乐', 'ok');
@@ -543,7 +571,8 @@ export async function runSearch(q, { append = false } = {}) {
     if (seq !== searchSeq) return;
     ui.search.page = page;
     ui.search.tracks = ui.search.tracks.concat(tracks);
-    ui.search.done = sourceConfig?.pagination === false || tracks.length < pageSize;
+    // 直连源会过滤试听和付费曲目，返回不足一页时仍可能有下一页。
+    ui.search.done = sourceConfig?.direct ? tracks.length === 0 : tracks.length < pageSize;
     const top = ui.history[ui.historyPos];
     if (top && top.type === 'search') {
       top.search = { ...ui.search, loading: false };

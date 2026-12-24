@@ -12,6 +12,7 @@ const DEFAULTS = {
   mode: 'order', // order | single | shuffle
   source: 'netease',
   favorites: [],
+  deleteOnUnlike: false,
   recent: [],
   playlists: [],
   queue: [],

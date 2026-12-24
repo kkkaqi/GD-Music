@@ -15,3 +15,26 @@ test('推荐搜索按音源隔离缓存', async () => {
   a.S.source = 'joox';
   assert.equal((await a.searchCurated('摇滚'))[0].id, 'joox');
 });
+
+test('重启后复用首页封面，隔离音源，过滤过期、失效或损坏的记录', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  const url = 'https://example.test/pic.jpg';
+  setup({}, storage).a.saveCardCover('netease', '摇滚', url);
+  const { a } = setup({}, storage);
+  assert.equal(a.savedCardCover('netease', '摇滚'), url);
+  assert.equal(a.savedCardCover('joox', '摇滚'), '');
+  const [key] = values.keys();
+  values.set(key, JSON.stringify({ url, expires: Date.now() - 1 }));
+  assert.equal(a.savedCardCover('netease', '摇滚'), '');
+  values.set(key, '{');
+  assert.equal(a.savedCardCover('netease', '摇滚'), '');
+  a.saveCardCover('netease', '摇滚', '');
+  assert.equal(values.size, 0);
+  a.saveCardCover('netease', '摇滚', 'file:///test.jpg');
+  assert.equal(values.size, 0);
+});

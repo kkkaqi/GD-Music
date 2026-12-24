@@ -12,7 +12,7 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-function setup(api = {}) {
+function setup(api = {}, localStorage) {
   const timers = new Map();
   let timerId = 0;
   class Audio {
@@ -31,7 +31,7 @@ function setup(api = {}) {
     state: { save() {} },
     file: { exportJson: async payload => { structuredClone(payload); return ok({ saved: true }); } },
   };
-  const context = { module: { exports: {} }, require, console, Audio, window: { bridge },
+  const context = { module: { exports: {} }, require, console, Audio, localStorage, window: { bridge },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
   vm.runInNewContext(code, context);
   return { a: context.module.exports, bridge, timers,
