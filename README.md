@@ -9,20 +9,24 @@ GD Music 是一款音乐播放器，提供 **Windows 桌面端（Electron + Vue 
 
 ## 下载安装
 
+**[GD Music v1.0.0 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.0)** · [SHA-256 校验文件](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/SHA256SUMS.txt)
+
+Windows 和 Android 从本次发布起统一使用 v1.0.0。旧版的 Git 标签保留，旧安装包已下架。
+
 ### Windows x64
 
-**[Windows v1.0.14 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.14)** · [SHA-256 校验文件](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.14/SHA256SUMS.txt)
-
-- [安装版 Setup.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.14/GD-Music-1.0.14-Windows-x64-Setup.exe) 适合日常使用。升级时先从系统托盘退出旧版，再运行安装包。
-- [免安装版 Portable.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.14/GD-Music-1.0.14-Windows-x64-Portable.exe) 下载后双击运行。
+- [安装版 Setup.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/GD-Music-1.0.0-Windows-x64-Setup.exe) 适合日常使用。请先从系统托盘退出旧版，再运行安装包。
+- [免安装版 Portable.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/GD-Music-1.0.0-Windows-x64-Portable.exe) 下载后双击运行。
 
 两个版本均自带运行环境，无需安装 Node.js。升级前如需备份，请退出应用并复制 `%APPDATA%\GD Music`，其中包含收藏、播放记录和离线音频。
 
 ### Android
 
-当前可安装的正式版为 [Android v1.2.4](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.4)，支持 Android 8.0 及更新版本。v1.2.5 的源码已更新，正式签名的 APK 尚未发布。
+[下载 Android v1.0.0 正式版 APK](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/GD-Music-Android-1.0.0.apk)，支持 Android 8.0 及更新版本。
 
-## Windows v1.0.14 和 Android v1.2.5 源码更新
+> **旧版用户请先保留原应用。** 本次更换了 Android 签名，无法直接覆盖旧签名版本。卸载会清除应用内的收藏和离线音频。请先确认数据已有可恢复的备份，再决定是否更换。详见 [Android 签名说明](android/README.md)。
+
+## Windows 和 Android v1.0.0
 
 - **搜索**。优先使用所选平台的可用接口。查询失败时尝试备用目录、同平台本地记录和其他音源，结果栏显示实际来源。平台返回的 VIP、付费和受限曲目可搜索和收藏，已标记受限的歌曲不会自动下载。
 - **Windows**。点击歌曲列表中的歌手名可搜索该歌手，合唱曲目可分别点击。点击专辑名会启用专辑模式，不支持该模式的音源会按专辑名搜索歌曲。搜索时保持当前播放。

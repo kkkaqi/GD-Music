@@ -8,3 +8,11 @@ release/
 !.env.example
 coverage/
 *.log.*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
+*.recovery-key
+*.apk
+*.aab

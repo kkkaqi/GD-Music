@@ -1,6 +1,6 @@
 # GD-Music 使用帮助
 
-适用于 Windows 桌面版 v1.0.14。[项目地址](https://github.com/kkkaqi/GD-Music)
+适用于重新编号后的 Windows 桌面版 v1.0.0。[项目地址](https://github.com/kkkaqi/GD-Music)
 
 ## 目录
 
@@ -21,12 +21,12 @@
 
 ### 使用 Windows 安装包
 
-在发布页的 Assets 中选择安装版或免安装版。[v1.0.14 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.14)
+在 [v1.0.0 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.0) 的 Assets 中选择安装版或免安装版。
 
 | 文件 | 使用方法 |
 | --- | --- |
-| `GD-Music-1.0.14-Windows-x64-Setup.exe` | 双击安装，完成后通过桌面或开始菜单的 GD-Music 启动。 |
-| `GD-Music-1.0.14-Windows-x64-Portable.exe` | 双击运行，无需安装。 |
+| `GD-Music-1.0.0-Windows-x64-Setup.exe` | 双击安装，完成后通过桌面或开始菜单的 GD-Music 启动。 |
+| `GD-Music-1.0.0-Windows-x64-Portable.exe` | 双击运行，无需安装。 |
 
 两个版本均自带运行环境，不需要单独安装 Node.js。实际文件名中的版本号可能更新；仓库源码和安装包是两种不同的交付内容。
 
