@@ -38,6 +38,7 @@ import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -129,6 +130,7 @@ public final class MainActivity extends Activity {
     private ImageView brandLogo;
     private TextView brand;
     private LinearLayout searchForm;
+    private Switch deleteOnUnlike;
     private LinearLayout statusRow;
     private TextView searchStatus;
     private Button clearSearchButton;
@@ -204,14 +206,24 @@ public final class MainActivity extends Activity {
         borderAccent = getColor(R.color.border_accent);
         source = MusicSource.fromId(getPreferences(MODE_PRIVATE).getString("musicSource", ""),
                 MusicSource.NETEASE);
+        if (!MusicSource.ACTIVE.contains(source)) source = MusicSource.KUGOU;
         quality = Quality.fromCode(getPreferences(MODE_PRIVATE).getString("quality", ""));
         loadSearchHistory();
         buildScreen();
         connectPlayer();
         downloadWork = WorkManager.getInstance(this).getWorkInfosByTagLiveData(FavoriteLibrary.WORK_TAG);
-        for (var favorite : FavoriteLibrary.list(this)) {
+        var savedFavorites = FavoriteLibrary.list(this);
+        for (var favorite : savedFavorites) {
             FavoriteLibrary.enqueue(this, favorite.track(), favorite.quality());
         }
+        lyricExecutor.execute(() -> {
+            for (var favorite : savedFavorites) {
+                if (Thread.currentThread().isInterrupted()) return;
+                var track = favorite.track();
+                AudioFiles.organize(getApplicationContext(), FavoriteLibrary.key(track.source(), track.id()),
+                        favorite.quality(), track);
+            }
+        });
         if (saved != null) {
             String query = saved.getString("query", "");
             search.setText(saved.getString("input", query));
@@ -317,6 +329,18 @@ public final class MainActivity extends Activity {
         header.addView(sourceButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
         updateSourceButton();
         libraryPage.addView(header);
+
+        deleteOnUnlike = new Switch(this);
+        deleteOnUnlike.setText("取消喜欢时自动删除本地音频");
+        deleteOnUnlike.setTextSize(14);
+        deleteOnUnlike.setTextColor(primaryText);
+        deleteOnUnlike.setPadding(dp(20), 0, dp(20), 0);
+        deleteOnUnlike.setMinHeight(dp(48));
+        deleteOnUnlike.setSwitchPadding(dp(12));
+        deleteOnUnlike.setChecked(getPreferences(MODE_PRIVATE).getBoolean("deleteOnUnlike", false));
+        deleteOnUnlike.setOnCheckedChangeListener((button, enabled) ->
+                getPreferences(MODE_PRIVATE).edit().putBoolean("deleteOnUnlike", enabled).apply());
+        libraryPage.addView(deleteOnUnlike, new LinearLayout.LayoutParams(-1, -2));
 
         tabBar = new LinearLayout(this);
         tabBar.setBackgroundColor(pageColor);
@@ -1351,6 +1375,15 @@ public final class MainActivity extends Activity {
                     if (isDestroyed() || generation != searchGeneration) return;
                     results = found;
                     searchMessage = selected.label + " · " + (found.isEmpty() ? "没有找到歌曲" : found.size() + " 首");
+                    if (!found.isEmpty()) {
+                        var first = found.get(0);
+                        if (first.source() != selected) {
+                            searchMessage = selected.label + " 未返回歌曲 · 以下来自" + first.source().label + " · " + found.size() + " 首";
+                        } else {
+                            String route = selected.direct() ? "平台直连" : "GD";
+                            searchMessage += " · " + (first.catalog().isEmpty() ? route : first.catalog());
+                        }
+                    }
                     if (!showingFavorites) {
                         renderLibrary();
                     }
@@ -1370,10 +1403,10 @@ public final class MainActivity extends Activity {
     }
 
     private void selectSource() {
-        MusicSource[] sources = MusicSource.values();
+        MusicSource[] sources = MusicSource.ACTIVE.toArray(new MusicSource[0]);
         String[] labels = new String[sources.length];
         for (int i = 0; i < sources.length; i++) labels[i] = sources[i].label;
-        showOptionSheet("选择音源", labels, null, source.ordinal(), index -> {
+        showOptionSheet("选择音源", labels, null, MusicSource.ACTIVE.indexOf(source), index -> {
             if (source == sources[index]) return;
             source = sources[index];
             getPreferences(MODE_PRIVATE).edit().putString("musicSource", source.id).apply();
@@ -1398,6 +1431,7 @@ public final class MainActivity extends Activity {
         brandLogo.setVisibility(favorites ? View.GONE : View.VISIBLE);
         brand.setText(favorites ? "我的" : "GD Music");
         searchForm.setVisibility(favorites ? View.GONE : View.VISIBLE);
+        deleteOnUnlike.setVisibility(favorites ? View.VISIBLE : View.GONE);
         sourceButton.setVisibility(favorites ? View.INVISIBLE : View.VISIBLE);
         searchTab.setSelected(!favorites);
         favoriteTab.setSelected(favorites);
@@ -1445,7 +1479,8 @@ public final class MainActivity extends Activity {
                 row.index.setText(String.format(Locale.ROOT, "%02d", position + 1));
                 row.title.setText(track.title());
                 String artist = track.artist().isEmpty() ? "未知歌手" : track.artist();
-                row.subtitle.setText(showingFavorites ? artist + " · " + downloadLabel(track) : artist);
+                row.subtitle.setText(showingFavorites ? artist + " · " + downloadLabel(track)
+                        : track.restricted() ? track.access() + " · " + artist : artist);
                 boolean playing = playingTrackKey.equals(trackKey(track));
                 row.index.setTextColor(playing ? accentLight : secondaryText);
                 row.title.setTextColor(playing ? accentLight : primaryText);
@@ -1474,7 +1509,8 @@ public final class MainActivity extends Activity {
     }
 
     private String downloadLabel(MusicApi.Track track) {
-        if (track.source() == MusicSource.EMBEAT) return "仅在线播放";
+        if (track.restricted()) return track.access() + " · 不自动下载";
+        if (track.source().streamOnly()) return "仅在线播放";
         String key = FavoriteLibrary.key(track.source(), track.id());
         var entry = FavoriteLibrary.get(this, key);
         if (entry != null && FavoriteLibrary.localFile(this, key, entry.quality()).length() > 0) return "已下载";
@@ -1498,7 +1534,7 @@ public final class MainActivity extends Activity {
         List<String> actions = new ArrayList<>();
         actions.add("移出我的喜欢");
         WorkInfo job = downloads.get(key);
-        boolean canRetry = track.source() != MusicSource.EMBEAT
+        boolean canRetry = !track.restricted() && !track.source().streamOnly()
                 && FavoriteLibrary.localFile(this, key, entry.quality()).length() == 0
                 && (job == null || job.getState() != WorkInfo.State.RUNNING);
         if (canRetry) actions.add("重试下载");
@@ -1511,11 +1547,13 @@ public final class MainActivity extends Activity {
     private void toggleFavorite(MusicApi.Track track) {
         String key = FavoriteLibrary.key(track.source(), track.id());
         if (FavoriteLibrary.get(this, key) != null) {
-            FavoriteLibrary.remove(this, track);
-            Toast.makeText(this, "已移出我的喜欢", Toast.LENGTH_SHORT).show();
+            boolean cleaned = FavoriteLibrary.remove(this, track, deleteOnUnlike.isChecked());
+            Toast.makeText(this, cleaned ? "已移出我的喜欢" : "已移出我的喜欢，部分本地音频未能删除",
+                    Toast.LENGTH_SHORT).show();
         } else {
             FavoriteLibrary.add(this, track, quality);
-            Toast.makeText(this, track.source() == MusicSource.EMBEAT ? "已收藏 · 仅在线播放" : "已收藏 · 自动下载到本地",
+            Toast.makeText(this, track.restricted() ? "已收藏 · 受限歌曲不自动下载"
+                    : track.source().streamOnly() ? "已收藏 · 仅在线播放" : "已收藏 · 自动下载到本地",
                     Toast.LENGTH_SHORT).show();
         }
         if (showingFavorites) renderLibrary();

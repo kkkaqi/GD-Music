@@ -58,7 +58,8 @@ final class FavoriteLibrary {
             if (source == null) return null;
             String id = json.getString("id");
             var track = new MusicApi.Track(source, id, json.getString("playbackId"), json.optString("lyricId", id),
-                    json.getString("title"), json.optString("artist"), json.optString("coverId"));
+                    json.getString("title"), json.optString("artist"), json.optString("coverId"),
+                    json.optString("access"), json.optString("catalog"));
             return new Entry(track, Quality.fromCode(json.getString("quality")), json.getLong("added"));
         } catch (JSONException error) {
             return null;
@@ -76,6 +77,8 @@ final class FavoriteLibrary {
                     .put("title", track.title())
                     .put("artist", track.artist())
                     .put("coverId", track.coverId())
+                    .put("access", track.access())
+                    .put("catalog", track.catalog())
                     .put("quality", quality.code)
                     .put("added", System.currentTimeMillis());
             prefs(context).edit().putString(key, json.toString()).apply();
@@ -85,10 +88,11 @@ final class FavoriteLibrary {
         enqueue(context, track, quality);
     }
 
-    static void remove(Context context, MusicApi.Track track) {
+    static boolean remove(Context context, MusicApi.Track track, boolean deleteAudio) {
         String key = key(track.source(), track.id());
         prefs(context).edit().remove(key).apply();
         WorkManager.getInstance(context).cancelUniqueWork(SONG_TAG + key);
+        return !deleteAudio || AudioFiles.remove(context, key);
     }
 
     static void enqueue(Context context, MusicApi.Track track, Quality quality) {
@@ -101,7 +105,7 @@ final class FavoriteLibrary {
 
     private static void enqueue(Context context, MusicApi.Track track, Quality quality, ExistingWorkPolicy policy) {
         String key = key(track.source(), track.id());
-        if (track.source() == MusicSource.EMBEAT || localFile(context, key, quality).length() > 0) return;
+        if (track.restricted() || track.source().streamOnly() || localFile(context, key, quality).length() > 0) return;
         var constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED);
         if (Build.VERSION.SDK_INT >= 28) {
             var network = new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
@@ -115,7 +119,7 @@ final class FavoriteLibrary {
     }
 
     static File localFile(Context context, String key, Quality quality) {
-        return new File(new File(context.getFilesDir(), "liked-audio"), key + "-" + quality.code + ".audio");
+        return AudioFiles.lookup(context, key, quality);
     }
 
     static File anyLocalFile(Context context, String key, Quality quality) {

@@ -134,6 +134,7 @@ function playAt(i) {
         <div v-if="spec.type === 'favorites' && downloads" class="coll-meta" role="status">
           音频已下载 {{ downloads.ready }}/{{ downloads.total }} 首
           <span v-if="downloads.streamOnly"> · {{ downloads.streamOnly }} 首仅支持在线播放</span>
+          <span v-if="downloads.restricted"> · {{ downloads.restricted }} 首受限，未自动下载</span>
           <span v-if="downloads.waitSeconds"> · {{ downloads.waitReason }}（约 {{ downloads.waitSeconds }} 秒）</span>
           <span v-else-if="downloads.active"> · 正在下载：{{ downloads.active }}</span>
           <span v-if="downloads.retrying"> · {{ downloads.retrying }} 首等待自动重试</span>

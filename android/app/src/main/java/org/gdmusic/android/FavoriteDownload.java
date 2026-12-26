@@ -25,7 +25,7 @@ public final class FavoriteDownload extends Worker {
         String key = getInputData().getString("key");
         if (key == null) return Result.failure();
         FavoriteLibrary.Entry favorite = FavoriteLibrary.get(context, key);
-        if (favorite == null || favorite.track().source() == MusicSource.EMBEAT) return Result.success();
+        if (favorite == null || favorite.track().restricted() || favorite.track().source().streamOnly()) return Result.success();
         File target = FavoriteLibrary.localFile(context, key, favorite.quality());
         if (target.length() > 0) return Result.success();
         MusicApi.Track track = favorite.track();
@@ -34,11 +34,9 @@ public final class FavoriteDownload extends Worker {
             try {
                 download(track, quality, target, key);
             } catch (MusicApi.NoAudio | AudioTransfer.HttpError error) {
-                if (track.source() != MusicSource.YTMUSIC || isStopped() ||
+                if ((track.source() != MusicSource.YTMUSIC && MusicSource.ACTIVE.contains(track.source())) || isStopped() ||
                         (error instanceof AudioTransfer.HttpError http && !http.refreshAddress())) throw error;
-                MusicApi.Track alternate = MusicApi.INSTANCE.findKuwoMatch(context, track);
-                if (alternate == null || isStopped()) throw error;
-                download(alternate, quality, target, key);
+                if (!downloadAlternate(track, quality, target, key)) throw error;
             }
             return Result.success();
         } catch (MusicApi.NoAudio error) {
@@ -53,6 +51,23 @@ public final class FavoriteDownload extends Worker {
             invalidate(track, quality);
             return !isStopped() && getRunAttemptCount() < 2 ? Result.retry() : failure("下载未完成");
         }
+    }
+
+    private boolean downloadAlternate(MusicApi.Track track, Quality quality, File target, String key) throws IOException {
+        IOException lastError = null;
+        for (MusicSource source : MusicSource.ACTIVE) {
+            if (!source.direct() || source.streamOnly() || isStopped()) continue;
+            try {
+                var alternate = MusicApi.INSTANCE.findMatch(getApplicationContext(), track, source, 20);
+                if (alternate == null || isStopped()) continue;
+                download(alternate, quality, target, key);
+                return true;
+            } catch (IOException error) {
+                lastError = error;
+            }
+        }
+        if (lastError != null) throw lastError;
+        return false;
     }
 
     private static Result failure(String reason) {
@@ -87,10 +102,15 @@ public final class FavoriteDownload extends Worker {
                 var connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
                 AudioTransfer.copy(connection, output, this::isStopped);
             }
-            if (!isStopped() && FavoriteLibrary.get(context, key) != null) {
-                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-                Log.i("GDMusicDownload", "Saved " + target.length() + " bytes from " + track.source().id);
+            // 与取消喜欢时的清理互斥，避免刚删除的文件被下载任务重新写回。
+            synchronized (AudioFiles.class) {
+                var entry = FavoriteLibrary.get(context, key);
+                if (!isStopped() && entry != null && entry.quality() == quality) {
+                    Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                    Log.i("GDMusicDownload", "Saved " + target.length() + " bytes from " + track.source().id);
+                    AudioFiles.organize(context, key, quality, entry.track());
+                }
             }
         } finally {
             Files.deleteIfExists(temporary.toPath());

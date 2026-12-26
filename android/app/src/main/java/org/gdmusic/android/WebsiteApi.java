@@ -39,8 +39,10 @@ final class WebsiteApi {
     private volatile Request pending;
     private WebView browser;
     private boolean ready;
+    private volatile long unavailableUntil;
 
     Response request(Context context, String query, String value) throws IOException {
+        if (android.os.SystemClock.elapsedRealtime() < unavailableUntil) throw new IOException("GD 网页暂不可用");
         try {
             serial.lockInterruptibly();
         } catch (InterruptedException error) {
@@ -143,6 +145,7 @@ final class WebsiteApi {
                 (function (query, value) {
                   window.__gdAndroidResponse = null;
                   (async function () {
+                    if (typeof crc32 !== 'function') return {status: -1};
                     const encoded = encodeURIComponent(value).replace(/[!'()*]/g,
                       ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
                     const response = await fetch('/api.php?' + query + '&s=' +
@@ -172,6 +175,11 @@ final class WebsiteApi {
                 }
                 JSONObject result = new JSONObject(payload);
                 int status = result.getInt("status");
+                if (status == -1) {
+                    unavailableUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
+                    fail(new IOException("GD 网页暂不可用"));
+                    return;
+                }
                 if (status == 0) {
                     fail(new IOException("官网音源返回异常"));
                     return;

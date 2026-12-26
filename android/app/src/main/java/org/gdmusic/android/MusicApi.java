@@ -28,7 +28,12 @@ final class MusicApi {
     private static final long RATE_WINDOW = 5 * 60_000L;
     private record Cached(String body, long expiresAt) {}
     record Track(MusicSource source, String id, String playbackId, String lyricId, String title, String artist,
-                 String coverId) {}
+                 String coverId, String access, String catalog) {
+        Track(MusicSource source, String id, String playbackId, String lyricId, String title, String artist, String coverId) {
+            this(source, id, playbackId, lyricId, title, artist, coverId, "", "");
+        }
+        boolean restricted() { return !access.isEmpty(); }
+    }
     static final class NoAudio extends IOException {
         NoAudio() { super("这首歌暂时没有可用的播放地址"); }
     }
@@ -41,16 +46,56 @@ final class MusicApi {
     private long blockedUntil;
 
     List<Track> search(Context context, MusicSource source, String name) throws IOException {
-        return search(context, source, name, 20);
+        IOException failure = null;
+        try {
+            List<Track> tracks = search(context, source, name, 20);
+            if (!tracks.isEmpty()) return tracks;
+        } catch (IOException error) {
+            if (Thread.currentThread().isInterrupted()) throw error;
+            failure = error;
+        }
+        List<Track> matches = new ArrayList<>();
+        String[] terms = name.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+");
+        for (var entry : FavoriteLibrary.list(context)) {
+            Track t = entry.track();
+            if (t.source() != source) continue;
+            String text = (t.title() + " " + t.artist()).toLowerCase(java.util.Locale.ROOT);
+            if (java.util.Arrays.stream(terms).allMatch(text::contains)) {
+                matches.add(new Track(source, t.id(), t.playbackId(), t.lyricId(), t.title(), t.artist(),
+                        t.coverId(), t.access(), "仅本地收藏"));
+            }
+        }
+        if (!matches.isEmpty()) return matches;
+        if (Thread.currentThread().isInterrupted()) throw new IOException("搜索已取消");
+        // 只为界面查询其他平台，保留其真实音源和 ID，不改变自动匹配的候选范围。
+        MusicSource other = source == MusicSource.MIGU ? MusicSource.KUGOU : MusicSource.MIGU;
+        try {
+            var alternatives = DirectMusic.search(other, name, 20);
+            if (!alternatives.isEmpty()) return alternatives;
+        } catch (IOException alternateFailure) {
+            if (failure == null) throw alternateFailure;
+            failure.addSuppressed(alternateFailure);
+        }
+        if (failure != null) throw failure;
+        return java.util.Collections.emptyList();
     }
 
     private List<Track> search(Context context, MusicSource source, String name, int count) throws IOException {
+        if (source.direct()) return DirectMusic.search(source, name, count);
         String query = "types=search&source=" + source.id + "&count=" + count + "&pages=1&name=" + encode(name);
-        return parseTracks(source, request(context, source, query, name, RATE_WINDOW));
-    }
-
-    Track findKuwoMatch(Context context, Track original) throws IOException {
-        return findMatch(context, original, MusicSource.KUWO, 20);
+        try {
+            var tracks = parseTracks(source, request(context, source, query, name, RATE_WINDOW));
+            if (!tracks.isEmpty() || !PlatformCatalog.supports(source)) return tracks;
+        } catch (IOException error) {
+            if (!PlatformCatalog.supports(source) || Thread.currentThread().isInterrupted()) throw error;
+            try {
+                return PlatformCatalog.search(source, name, count);
+            } catch (IOException fallback) {
+                fallback.addSuppressed(error);
+                throw fallback;
+            }
+        }
+        return PlatformCatalog.search(source, name, count);
     }
 
     Track findMatch(Context context, Track original, MusicSource source, int count) throws IOException {
@@ -66,6 +111,7 @@ final class MusicApi {
     }
 
     String audioUrl(Context context, MusicSource source, String id, String originalId, Quality quality) throws IOException {
+        if (source.direct()) return DirectMusic.audio(source, id);
         try {
             return resolveAudio(context, source, id, quality);
         } catch (NoAudio error) {
@@ -75,6 +121,7 @@ final class MusicApi {
     }
 
     List<Lyrics.Line> lyrics(Context context, Track track) throws IOException {
+        if (track.source.direct()) return Lyrics.parse(DirectMusic.lyrics(track), "");
         String query = "types=lyric&source=" + track.source.id + "&id=" + encode(track.lyricId);
         String response = request(context, track.source, query, track.lyricId, 6 * RATE_WINDOW);
         try {
@@ -87,6 +134,7 @@ final class MusicApi {
 
     URI coverUrl(Context context, Track track) throws IOException {
         if (track.coverId.isEmpty()) return null;
+        if (track.source.direct()) return DirectMusic.mediaUri(track.coverId, track.source);
         String query = "types=pic&source=" + track.source.id + "&id=" + encode(track.coverId) + "&size=500";
         try {
             String raw = new JSONObject(request(context, track.source, query, track.coverId, 6 * RATE_WINDOW))
@@ -140,7 +188,7 @@ final class MusicApi {
                 }
                 String artist = names == null ? row.optString("artist", "").trim() : String.join(" / ", artists);
                 tracks.add(new Track(MusicSource.fromId(row.optString("source"), source), id, playbackId, lyricId,
-                        title, artist, row.optString("pic_id", "").trim()));
+                        title, artist, row.optString("pic_id", "").trim(), access(source, row), ""));
             }
             return tracks;
         } catch (JSONException error) {
@@ -181,7 +229,7 @@ final class MusicApi {
             requests.addLast(now);
         }
         WebsiteApi.Response response = source == MusicSource.NETEASE
-                ? requestPublicApi(query) : Site.CLIENT.request(context, query, value);
+                ? get(API + "?" + query, java.util.Collections.emptyMap()) : Site.CLIENT.request(context, query, value);
         int status = response.status();
         if (status == 429) {
             synchronized (this) {
@@ -198,11 +246,24 @@ final class MusicApi {
         return body;
     }
 
-    private WebsiteApi.Response requestPublicApi(String query) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) URI.create(API + "?" + query).toURL().openConnection();
+    static String access(MusicSource source, JSONObject row) {
+        if (row.optInt("vip") == 1 || row.optInt("isVip") == 1 || row.optBoolean("vip") || row.optBoolean("isVip")) return "VIP";
+        if (source != MusicSource.NETEASE) return "";
+        return switch (row.optInt("fee")) { case 1 -> "VIP"; case 4 -> "付费"; default -> ""; };
+    }
+
+    static WebsiteApi.Response get(String url, Map<String, String> headers) throws IOException {
+        return requestUrl(url, headers, "GET");
+    }
+
+    static WebsiteApi.Response requestUrl(String url, Map<String, String> headers, String method) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        connection.setRequestMethod(method);
         connection.setConnectTimeout(12_000);
         connection.setReadTimeout(12_000);
         connection.setRequestProperty("Accept", "application/json");
+        headers.forEach(connection::setRequestProperty);
+        int limit = "text/html".equals(headers.get("Accept")) ? 4 * 1024 * 1024 : 1024 * 1024;
         try {
             int status = connection.getResponseCode();
             if (status != 200) return new WebsiteApi.Response(status, "");
@@ -210,7 +271,7 @@ final class MusicApi {
                  ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[4096];
                 for (int count; (count = input.read(buffer)) != -1; ) {
-                    if (bytes.size() + count > 512 * 1024) throw new IOException("音源返回的数据过大");
+                    if (bytes.size() + count > limit) throw new IOException("音源返回的数据过大");
                     bytes.write(buffer, 0, count);
                 }
                 return new WebsiteApi.Response(status, new String(bytes.toByteArray(), StandardCharsets.UTF_8));
@@ -220,7 +281,7 @@ final class MusicApi {
         }
     }
 
-    private static String encode(String value) {
+    static String encode(String value) {
         try {
             return URLEncoder.encode(value, "UTF-8");
         } catch (java.io.UnsupportedEncodingException error) {

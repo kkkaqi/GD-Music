@@ -18,14 +18,12 @@ import {
 import { showModal, focusSearchEl, toast } from '../ui';
 import { Api } from '../api';
 
-const q = ref(ui.search.q || '');
 const maximized = ref(false);
 const win = window.bridge.win;
 let stopRecognition;
 
 onMounted(async () => {
   stopRecognition = window.bridge.recognition.onResult(query => {
-    q.value = query;
     runSearch(query);
   });
   try {
@@ -58,15 +56,15 @@ function closeWin() {
 }
 
 function onEnter() {
-  if (!q.value.trim()) {
+  if (!ui.searchInput.trim()) {
     goSearchView();
     return;
   }
-  runSearch(q.value);
+  runSearch(ui.searchInput);
 }
 
 function clearInput() {
-  q.value = '';
+  ui.searchInput = '';
   focusSearchEl();
 }
 
@@ -117,7 +115,7 @@ Chromium：${info ? info.chrome : '—'}
         <span class="searchbox-icon"><Icon name="search" /></span>
         <input
           id="searchInput"
-          v-model="q"
+          v-model="ui.searchInput"
           type="text"
           autocomplete="off"
           spellcheck="false"
@@ -125,7 +123,7 @@ Chromium：${info ? info.chrome : '—'}
           @keydown.enter.prevent="onEnter"
           @keydown.esc="$event.target.blur()"
         />
-        <button v-show="q" class="searchbox-clear" title="清空" @click="clearInput">
+        <button v-show="ui.searchInput" class="searchbox-clear" title="清空" @click="clearInput">
           <Icon name="x" />
         </button>
         <div class="search-opts">

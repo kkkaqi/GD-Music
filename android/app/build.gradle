@@ -10,8 +10,8 @@ android {
         applicationId 'org.gdmusic.android'
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName '1.2.4'
+        versionCode 9
+        versionName '1.2.5'
     }
 
     compileOptions {
@@ -22,6 +22,8 @@ android {
 
 dependencies {
     implementation 'androidx.media3:media3-exoplayer:1.6.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
+    implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'androidx.media3:media3-session:1.6.1'
     implementation 'androidx.work:work-runtime:2.10.1'
     testImplementation 'junit:junit:4.13.2'

@@ -1317,9 +1317,38 @@ body:not(.playing) .trow.current .c-idx .num {
   color: var(--txt);
 }
 
+.c-name .access-tag {
+  flex: none;
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
 .trow.current .c-name .name {
   color: var(--accent);
   font-weight: 650;
+}
+
+.track-link {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.track-link:hover,
+.track-link:focus-visible {
+  color: var(--accent-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.track-link:focus-visible {
+  outline-offset: -1px;
 }
 
 /* 宽屏已有独立专辑列，避免重复显示；仅在窄屏隐藏专辑列时作为内联标签出现。 */
@@ -1339,7 +1368,8 @@ body:not(.playing) .trow.current .c-idx .num {
   transition: opacity 0.15s;
 }
 
-.trow:hover .album-inline {
+.trow:hover .album-inline,
+.album-inline:focus-visible {
   opacity: 1;
 }
 

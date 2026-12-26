@@ -12,7 +12,15 @@ const sourceLabel = computed(
 
 const hint = computed(() => {
   if (st.value.loading && !st.value.tracks.length) return '搜索中…';
-  return `${sourceLabel.value}${st.value.album ? ' · 专辑模式' : ''} · 共 ${st.value.tracks.length} 首${
+  const actual = st.value.alternate;
+  if (actual) {
+    const label = SOURCES.find(s => s.value === actual)?.label || actual;
+    return sourceLabel.value + (st.value.error ? ' 暂不可用' : ' 无结果') + ' · 以下来自' + label + ' · ' + st.value.tracks.length + ' 首';
+  }
+  const catalog = st.value.tracks[0]?.catalog;
+  if (catalog) return [sourceLabel.value, catalog, st.value.tracks.length + ' 首'].join(' · ');
+  const route = SOURCES.find(s => s.value === st.value.source)?.direct ? '平台直连' : 'GD';
+  return `${sourceLabel.value} · ${route}${st.value.album ? ' · 专辑模式' : ''} · 共 ${st.value.tracks.length} 首${
     st.value.done ? '' : '+'
   }`;
 });
@@ -37,7 +45,7 @@ function loadMore() {
     <TrackList
       v-else
       :tracks="st.tracks"
-      empty-text="没有找到相关歌曲，换个关键词试试"
+      :empty-text="st.error || '没有找到相关歌曲，换个关键词试试'"
       @play="play"
     />
 

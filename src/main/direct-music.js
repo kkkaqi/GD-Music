@@ -40,6 +40,13 @@ async function streetSearch(name, page, limit) {
   return [...tracks.values()].slice(0, limit);
 }
 
+function miguAccess(row) {
+  const standard = Array.isArray(row.rateFormats) ? row.rateFormats.filter(f => f?.formatType === 'PQ') : [];
+  const vip = f => String(f.showTag || '').toLowerCase().includes('vip');
+  if (row.chargeAuditions === '0' && standard.some(f => f.price === '0' && !vip(f))) return '';
+  return standard.some(vip) ? 'VIP' : '受限';
+}
+
 async function search({ source, name, count, pages }) {
   const page = Math.max(1, Math.trunc(Number(pages)) || 1);
   const limit = Math.min(20, Math.max(1, Math.trunc(Number(count)) || 20));
@@ -48,7 +55,8 @@ async function search({ source, name, count, pages }) {
     const res = await get(audius + '/search', { query: name, limit, offset: (page - 1) * limit });
     const { data } = await res.json();
     if (!Array.isArray(data)) throw new Error('Audius 搜索暂不可用');
-    return data.filter(t => t?.title && t.id && t.is_streamable && !t.is_stream_gated).map(t => ({
+    return data.filter(t => t?.title && t.id).map(t => ({
+      access: t.is_streamable && !t.is_stream_gated ? '' : '受限',
       id: t.id, name: t.title, artist: [t.user?.name], pic_id: t.artwork?.['480x480'] || '',
     }));
   }
@@ -58,8 +66,8 @@ async function search({ source, name, count, pages }) {
     });
     const data = await res.json();
     if (data.status !== 1 || !Array.isArray(data.data?.lists)) throw new Error('酷狗搜索暂不可用');
-    return data.data.lists.filter(row => hashPattern.test(row?.FileHash) && row.SongName &&
-      Number(row.Privilege) === 0 && Number(row.PayType) === 0).map(row => ({
+    return data.data.lists.filter(row => hashPattern.test(row?.FileHash) && row.SongName).map(row => ({
+      access: Number(row.Privilege) === 0 && Number(row.PayType) === 0 ? '' : '受限',
       id: row.FileHash, name: row.SongName, artist: row.SingerName, album: row.AlbumName,
       pic_id: mediaUrl(row.Image?.replace('{size}', '400'), 'kugou.com'),
     }));
@@ -71,10 +79,8 @@ async function search({ source, name, count, pages }) {
   const data = await res.json();
   if (data.code !== '000000') throw new Error('咪咕搜索暂不可用');
   const rows = data.songResultData?.result || [];
-  return rows.filter(row => row?.name && /^\d+$/.test(row.contentId) && /^[\da-z]+$/i.test(row.copyrightId) &&
-    row.chargeAuditions === '0' && row.rateFormats?.some(format =>
-      format.formatType === 'PQ' && format.price === '0' && !format.showTag?.includes('vip'))
-  ).slice(0, limit).map(row => ({
+  return rows.filter(row => row?.name && /^\d+$/.test(row.contentId) && /^[\da-z]+$/i.test(row.copyrightId)).slice(0, limit).map(row => ({
+    access: miguAccess(row),
     id: row.contentId + '-' + row.copyrightId, name: row.name,
     artist: row.singers?.map(s => s.name), album: row.albums?.[0]?.name,
     pic_id: mediaUrl(row.imgItems?.[0]?.img, 'migu.cn'),

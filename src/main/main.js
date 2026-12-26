@@ -442,8 +442,8 @@ ipcMain.handle(
 
 ipcMain.handle(
   'file:download-track',
-  wrap(async ({ source, id, url_id, br = '320', name = 'track', artist = '' }) => {
-    const meta = await audioCache.ensure({ source, id, url_id, br, name, artist });
+  wrap(async ({ source, id, url_id, br = '320', name = 'track', artist = '', access }) => {
+    const meta = await audioCache.ensure({ source, id, url_id, br, name, artist, access });
     const ext = meta.ext;
     const base = audioName({ name, artist });
     const { canceled, filePath } = await dialog.showSaveDialog(win, {

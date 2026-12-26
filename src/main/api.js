@@ -18,6 +18,8 @@ const crypto = require('node:crypto');
 const { RequestGate, retryAfterMs } = require('./request-gate');
 const musicSources = require('../shared/music-sources.json');
 const direct = require('./direct-music');
+const catalog = require('./catalog');
+let websiteUnavailableUntil = 0;
 const directSources = new Set(musicSources.filter(s => s.direct).map(s => s.value));
 // 旧收藏和播放队列继续用原来的平台 ID，不能按新菜单位置重新解释。
 const websiteSources = new Set([...musicSources.filter(s => !s.direct).map(s => s.value), 'spotify', 'tencent', 'kuwo', 'joox']);
@@ -101,6 +103,7 @@ function buildQuery(params) {
 
 // 空链接只代表这次解析失败，不能把它缓存成歌曲长期不可用。
 function cacheable(params, data) {
+  if (params.types === 'search') return Array.isArray(data) && data.some(t => t?.id && t.name);
   if (params.types !== 'url') return true;
   if (typeof data?.url !== 'string' || !/^https?:\/\//i.test(data.url) || Number(data.br) < 0) return false;
   try {
@@ -117,12 +120,13 @@ function remember(key, ttl, data) {
 }
 
 async function request(params, ttl, options = {}, transport = null) {
-  if (!transport && websiteSources.has(String(params.source).replace(/_album$/, ''))) {
+  if (!options.catalog && !transport && websiteSources.has(String(params.source).replace(/_album$/, ''))) {
     if (websiteRequester) transport = websiteRequester;
     else if (!['netease', 'joox', 'bilibili'].includes(params.source)) throw Error('官网音源接口尚未初始化，请重启应用后重试');
   }
   const query = buildQuery(params);
-  const key = transport ? `website:${query}` : query;
+  const key = options.catalog ? 'catalog:' + query : transport ? 'website:' + query :
+    directSources.has(params.source) && params.types === 'search' ? 'direct-v2:' + query : query;
 
   // 刷新仍合并正在解析的同一请求；清除磁盘副本，避免失败后又读回旧签名。
   if (inflight.has(key)) return inflight.get(key);
@@ -143,10 +147,13 @@ async function request(params, ttl, options = {}, transport = null) {
     return disk.value;
   }
   const task = (async () => {
-    if (directSources.has(params.source)) {
-      const data = await direct.request(params);
+    if (options.catalog || directSources.has(params.source)) {
+      const data = options.catalog ? await catalog.search(params) : await direct.request(params);
       if (cacheable(params, data)) remember(key, ttl, data);
       return data;
+    }
+    if (transport && Date.now() < websiteUnavailableUntil) {
+      throw Object.assign(Error('GD 网页暂不可用'), { retryable: true, retryAfterMs: websiteUnavailableUntil - Date.now() });
     }
     await gate.acquire(options);
     stats.requests++;
@@ -163,6 +170,10 @@ async function request(params, ttl, options = {}, transport = null) {
       });
     } catch (err) {
       stats.errors++;
+      if (err.code === 'GD_UNAVAILABLE') {
+        websiteUnavailableUntil = Date.now() + 60000;
+        throw Object.assign(err, { retryable: true, retryAfterMs: 60000 });
+      }
       throw Object.assign(new Error('网络连接失败，请检查网络或稍后重试'), { retryable: true });
     }
     if (!res.ok) {
@@ -210,7 +221,9 @@ async function request(params, ttl, options = {}, transport = null) {
 /* ------------------------------ 业务接口 ------------------------------ */
 
 function normalizeTrack(item, source) {
-  if (!item || item.id === undefined || item.id === null) return null;
+  if (!item || !String(item.id ?? '').trim() || !String(item.name ?? '').trim()) return null;
+  const access = item.access || (Number(item.vip) === 1 || Number(item.isVip) === 1 ? 'VIP' : '') ||
+    (source === 'netease' && ({ 1: 'VIP', 4: '付费' })[Number(item.fee)]);
   const artist = Array.isArray(item.artist)
     ? item.artist.filter(Boolean)
     : String(item.artist || '')
@@ -226,6 +239,8 @@ function normalizeTrack(item, source) {
     pic_id: item.pic_id ? String(item.pic_id) : '',
     lyric_id: item.lyric_id ? String(item.lyric_id) : '',
     source: String(item.source || source || ''),
+    ...(access ? { access: String(access) } : {}),
+    ...(item.catalog ? { catalog: String(item.catalog) } : {}),
   };
 }
 
@@ -233,18 +248,39 @@ async function search({ source = 'netease', name, count = 20, pages = 1, album =
   if (!name || !String(name).trim()) throw new Error('请输入搜索关键词');
   if (album && directSources.has(source)) throw new Error('该音源仅支持歌曲搜索');
   const src = album && !websiteRequester ? `${source}_album` : source;
-  const data = await request(
-    { types: album && websiteRequester ? 'search_album' : 'search', source: src, name: String(name).trim(), count, pages },
-    album ? TTL.album : TTL.search
-  );
-  if (!Array.isArray(data)) {
-    if (data && data.error) throw new Error(String(data.error));
-    throw new Error('搜索没有返回结果');
+  const params = { types: album && websiteRequester ? 'search_album' : 'search', source: src, name: String(name).trim(), count, pages };
+  const first = !album && Number(pages) === 1;
+  const normalize = data => {
+    if (!Array.isArray(data)) throw Error(String(data?.error || '搜索没有返回结果'));
+    const unique = new Map();
+    for (const item of data) {
+      const track = normalizeTrack(item, source);
+      if (track && (!unique.has(track.id) || (unique.get(track.id).access && !track.access))) unique.set(track.id, track);
+    }
+    return [...unique.values()];
+  };
+  let failure;
+  try {
+    const result = normalize(await request(params, album ? TTL.album : TTL.search, first ? {
+      onWait(ms) {
+        if (ms > 7000) throw Error('GD 正在限流，请稍后重试');
+      },
+    } : {}));
+    if (result.length || !first) return result;
+  } catch (err) {
+    if (!first || !catalog.supports(source)) throw err;
+    failure = err;
   }
-  return data.map(item => normalizeTrack(item, source)).filter(Boolean);
+  if (!catalog.supports(source)) return [];
+  try {
+    return normalize(await request(params, 15 * 60000, { catalog: true }));
+  } catch (err) {
+    throw Error((failure?.message || 'GD 没有结果') + '，备用目录查询失败', { cause: err });
+  }
 }
 
-async function trackUrl({ source = 'netease', id, url_id, br = '320' }, options = {}) {
+async function trackUrl({ source = 'netease', id, url_id, br = '320', access }, options = {}) {
+  if (access) throw Error('该歌曲有播放限制，请前往原平台查看权限');
   const params = { types: 'url', source, id: url_id || id, br };
   let data = await request(params, TTL.url, options);
   // 网页导出可能保留换源前的解析 ID。仅空结果时尝试同源原始 ID，限流/服务错误继续由请求队列处理。

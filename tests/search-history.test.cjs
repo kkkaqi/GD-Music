@@ -2,6 +2,28 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {setup,deferred,ok,track}=require('./helpers/renderer.cjs');
 
+test('点击专辑保留当前音源，不支持专辑模式时按名称搜索，点击歌手退出专辑模式', async () => {
+  const calls = [];
+  const { a } = setup({ search: async p => {
+    calls.push([p.source, p.name, p.album, p.pages]);
+    return ok([{ ...track, source: p.source }]);
+  } });
+  a.S.source = 'kugou';
+  await a.runSearch('专辑甲', { album: true });
+  assert.equal(a.ui.search.album, false);
+  a.S.source = 'ytmusic';
+  await a.runSearch('专辑乙', { album: true });
+  a.ui.searchInput = '';
+  await a.runSearch('歌手甲', { album: false });
+  assert.equal(a.ui.searchInput, '歌手甲');
+  a.goBack();
+  assert.equal(a.ui.searchInput, '专辑乙');
+  assert.equal(a.ui.search.album, true);
+  assert.deepEqual(calls, [
+    ['kugou', '专辑甲', false, 1], ['ytmusic', '专辑乙', true, 1], ['ytmusic', '歌手甲', false, 1],
+  ]);
+});
+
 for(const failure of [false,true]) test(`返回搜索A后，迟到的搜索B${failure?'错误':'结果'}不能修改A或历史`,async()=>{
   const late=deferred();
   const {a}=setup({search:async p=>p.name==='A'?ok([{...track,id:'A'}]):late.promise});

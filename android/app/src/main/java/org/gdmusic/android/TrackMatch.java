@@ -17,6 +17,7 @@ final class TrackMatch {
         }
         if (title.isEmpty() || artists.isEmpty()) return null;
         for (MusicApi.Track track : candidates) {
+            if (track.restricted()) continue;
             if (track.source() != source || !title.equals(normalize(track.title(), simplify))) continue;
             for (String artist : track.artist().split(" / ")) {
                 if (artists.contains(normalize(artist, simplify))) return track;

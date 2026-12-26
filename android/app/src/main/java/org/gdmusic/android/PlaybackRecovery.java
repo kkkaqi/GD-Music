@@ -83,7 +83,7 @@ final class PlaybackRecovery implements Player.Listener {
         EnumSet<MusicSource> tried = current.tried.clone();
         search = executor.submit(() -> {
             MusicApi.Track alternate = null;
-            for (MusicSource source : MusicSource.values()) {
+            for (MusicSource source : MusicSource.ACTIVE) {
                 if (Thread.currentThread().isInterrupted()) return;
                 if (!tried.add(source)) continue;
                 try {

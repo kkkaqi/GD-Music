@@ -11,16 +11,22 @@ GD Music 是一款音乐播放器，提供 **Windows 桌面端（Electron + Vue 
 
 ### Windows x64
 
-**[Windows v1.0.13 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.13)** · [SHA-256 校验文件](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.13/SHA256SUMS.txt)
+**[Windows v1.0.14 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.14)** · [SHA-256 校验文件](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.14/SHA256SUMS.txt)
 
-- [安装版 Setup.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.13/GD-Music-1.0.13-Windows-x64-Setup.exe) 适合日常使用。升级时先从系统托盘退出旧版，再运行安装包。
-- [免安装版 Portable.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.13/GD-Music-1.0.13-Windows-x64-Portable.exe) 下载后双击运行。
+- [安装版 Setup.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.14/GD-Music-1.0.14-Windows-x64-Setup.exe) 适合日常使用。升级时先从系统托盘退出旧版，再运行安装包。
+- [免安装版 Portable.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.14/GD-Music-1.0.14-Windows-x64-Portable.exe) 下载后双击运行。
 
 两个版本均自带运行环境，无需安装 Node.js。升级前如需备份，请退出应用并复制 `%APPDATA%\GD Music`，其中包含收藏、播放记录和离线音频。
 
 ### Android
 
-在 [Android v1.2.4 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.4) 下载 APK，支持 Android 8.0 及更新版本。
+在 [Android v1.2.5 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.5) 下载 APK，支持 Android 8.0 及更新版本。
+
+## Windows v1.0.14 和 Android v1.2.5 更新
+
+- **搜索**。优先使用所选平台的可用接口。查询失败时尝试备用目录、同平台本地记录和其他音源，结果栏显示实际来源。平台返回的 VIP、付费和受限曲目可搜索和收藏，已标记受限的歌曲不会自动下载。
+- **Windows**。点击歌曲列表中的歌手名可搜索该歌手，合唱曲目可分别点击。点击专辑名会启用专辑模式，不支持该模式的音源会按专辑名搜索歌曲。搜索时保持当前播放。
+- **Android**。新增酷狗、咪咕、街声和 Audius。新下载的歌曲按「歌名 - 歌手」命名。「我的」新增取消喜欢时自动删除本地音频的选项，默认关闭。
 
 ## Windows v1.0.13 更新
 
@@ -137,6 +143,22 @@ electron-music/
 ## 接口说明
 
 主进程通过 IPC 接收请求。GD 音源使用隔离的无窗口网页和共享限流器，专辑搜索使用官网的 `types=search_album`。酷狗、咪咕、街声和 Audius 直接请求平台，独立于 GD 配额，并复用桌面端的缓存和请求合并逻辑。
+
+桌面端和 Android 端按所选平台查询单曲，优先采用 GD 的有效结果。下表列出首选接口及首屏搜索失败或无结果时的备用目录。
+
+| 选择的音源 | 首选 | 备用在线目录 |
+| --- | --- | --- |
+| 网易云 | GD | 网易云歌曲搜索 |
+| Apple Music | GD | Apple 香港区歌曲目录 |
+| Qobuz | GD | Qobuz 美国区公开曲目页 |
+| 哔哩哔哩 | GD | B 站音乐分区视频 |
+| YouTube Music | GD | YouTube 视频搜索，结果可能包含翻唱或现场视频 |
+| TIDAL、Embeat | GD | 暂无稳定的同平台备用目录 |
+| 酷狗、咪咕、街声、Audius | 平台直连 | 无 |
+
+在线查询未命中时，先查同平台本地收藏。桌面端还会查最近播放、队列和歌单。仍无匹配时，应用会把同一关键词发送给咪咕查询替代结果，原先选择咪咕时改查酷狗。结果栏标明实际来源，收藏保留该平台的歌曲 ID，下一次搜索仍从原先选择的音源开始。备用结果只展示首批，专辑搜索和翻页不跨源。
+
+搜索保留平台返回的会员、付费和受限曲目。只有返回了相应权限信息才显示标记。带标记的曲目可以收藏，不进入自动下载队列。目录只提供歌曲信息，完整播放、音质和下载取决于平台授权和实际响应。
 
 音频使用 Electron 的 Chromium 网络通道下载。播放和 HTTPS 音频下载携带当前官网 `https://music.gdstudio.org/` 来源；HTTP 下载不发送 HTTPS Referer，避免 Chromium 拒绝请求。下载使用完整 Range、核对文件长度，按实际 MP3/FLAC/M4A/WebM 等格式保存；手动下载复用完整缓存，不会额外请求已有文件。
 

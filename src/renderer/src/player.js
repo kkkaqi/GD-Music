@@ -142,7 +142,7 @@ async function tryAltSources(context) {
     try {
       const list = await Api.search({ source: alt.value, name: query, count: 5 });
       if (token !== playToken) return false;
-      const cand = (list || []).find((t) => sameRecording(track, t));
+      const cand = (list || []).find((t) => !t.access && sameRecording(track, t));
       if (!cand) continue;
       await loadTrackSource(cand, context);
       if (token !== playToken) return false;
@@ -167,7 +167,8 @@ async function tryAltSources(context) {
 async function loadTrackSource(track, context, refresh = false) {
   const { token } = context;
   if (refresh) context.refreshedSources.add(track.source);
-  const res = await Api.url({ source: track.source, id: track.id, url_id: track.url_id, br: S.quality, refresh });
+  const res = await Api.url({ source: track.source, id: track.id, url_id: track.url_id, br: S.quality, refresh,
+    ...(track.access ? { access: track.access } : {}) });
   if (token !== playToken) return;
   context.track = track;
   try {

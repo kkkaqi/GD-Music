@@ -17,14 +17,17 @@ final class TrackMedia {
                 .appendPath(track.playbackId()).appendQueryParameter("id", track.id())
                 .appendQueryParameter("br", quality.code);
         if (preferLocal) uri.appendQueryParameter("local", "1");
+        if (track.restricted()) uri.appendQueryParameter("access", track.access());
         var extras = new Bundle();
         extras.putString("lyricId", track.lyricId());
         extras.putString("coverId", track.coverId());
+        extras.putString("catalog", track.catalog());
         Uri mediaUri = uri.build();
         var metadata = new MediaMetadata.Builder().setTitle(track.title()).setArtist(track.artist())
                 .setExtras(extras).build();
-        return new MediaItem.Builder().setMediaId(mediaUri.toString()).setUri(mediaUri)
-                .setMediaMetadata(metadata).build();
+        var item = new MediaItem.Builder().setMediaId(mediaUri.toString()).setUri(mediaUri).setMediaMetadata(metadata);
+        if (track.source() == MusicSource.STREETVOICE) item.setMimeType("application/x-mpegURL");
+        return item.build();
     }
 
     static MusicApi.Track read(MediaItem item) {
@@ -40,6 +43,8 @@ final class TrackMedia {
         String coverId = metadata.extras == null ? "" : metadata.extras.getString("coverId", "");
         return new MusicApi.Track(source, id, playbackId, lyricId,
                 metadata.title == null ? "" : metadata.title.toString(),
-                metadata.artist == null ? "" : metadata.artist.toString(), coverId);
+                metadata.artist == null ? "" : metadata.artist.toString(), coverId,
+                uri.getQueryParameter("access") == null ? "" : uri.getQueryParameter("access"),
+                metadata.extras == null ? "" : metadata.extras.getString("catalog", ""));
     }
 }

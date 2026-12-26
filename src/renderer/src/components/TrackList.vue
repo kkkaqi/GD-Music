@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import Icon from './Icon.vue';
-import { S, ui, SOURCES, keyOf, pad, isLiked, toggleLike, createPlaylist, addToPlaylist, removeFromPlaylist } from '../store';
+import { S, ui, SOURCES, keyOf, pad, isLiked, toggleLike, createPlaylist, addToPlaylist, removeFromPlaylist, runSearch } from '../store';
 import { openMenu, promptText, toast } from '../ui';
 import { Api } from '../api';
 import { enqueue, playNextAndGo, loadAndPlay, isCurrent } from '../player';
@@ -48,6 +48,7 @@ async function download(track) {
       source: track.source,
       id: track.id,
       url_id: track.url_id,
+      access: track.access,
       br: S.quality,
       name: track.name,
       artist: track.artist.join('/'),
@@ -93,7 +94,7 @@ function rowMenu(e, track) {
       action: () => toggleLike(track),
     },
     { label: '添加到歌单', icon: 'folder', action: () => playlistSubmenu(x, y, track) },
-    ...(SOURCES.find(s => s.value === track.source)?.download === false ? [] :
+    ...(track.access || SOURCES.find(s => s.value === track.source)?.download === false ? [] :
       [{ label: '下载', icon: 'download', action: () => download(track) }]),
   ];
   if (props.removable) {
@@ -149,11 +150,24 @@ defineExpose({ playNow });
 
         <div class="c-name">
           <span class="name">{{ t.name }}</span>
-          <span v-if="t.album" class="album-inline">{{ t.album }}</span>
+          <span v-if="t.access" class="access-tag" title="原平台有播放限制，收藏后不会自动下载">{{ t.access }}</span>
+          <button v-if="t.album" class="track-link album-inline" :title="'搜索专辑：' + t.album"
+            @click.stop="runSearch(t.album, { album: true })" @keydown.space.stop>{{ t.album }}</button>
         </div>
 
-        <div class="c-artist">{{ t.artist.join(' / ') || '未知' }}</div>
-        <div class="c-album">{{ t.album || '—' }}</div>
+        <div class="c-artist">
+          <template v-for="(artist, index) in t.artist" :key="index">
+            <span v-if="index"> / </span>
+            <button class="track-link" :title="'搜索歌手：' + artist"
+              @click.stop="runSearch(artist, { album: false })" @keydown.space.stop>{{ artist }}</button>
+          </template>
+          <span v-if="!t.artist.length">未知</span>
+        </div>
+        <div class="c-album">
+          <button v-if="t.album" class="track-link" :title="'搜索专辑：' + t.album"
+            @click.stop="runSearch(t.album, { album: true })" @keydown.space.stop>{{ t.album }}</button>
+          <span v-else>—</span>
+        </div>
 
         <div class="c-actions" @click.stop>
           <button

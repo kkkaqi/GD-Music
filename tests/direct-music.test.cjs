@@ -20,7 +20,9 @@ test('街声按歌曲去重并获取 HLS 清单，Audius 只接入公开播放',
   assert.equal(street[0].name, 'Song & Music');
   assert.equal((await api.trackUrl(street[0])).url, 'https://hls.streetvoice.cn/123.m3u8');
   const songs = await api.search({ source: 'audius', name: '测试' });
-  assert.deepEqual(songs.map(s => s.name), ['公开']);
+  assert.deepEqual(songs.map(s => s.name), ['公开', '受限']);
+  assert.deepEqual(songs.filter(s => !s.access).map(s => s.name), ['公开']);
+  await assert.rejects(api.trackUrl(songs[1]), /播放限制/);
   assert.equal((await api.trackUrl(songs[0])).url, 'https://api.audius.co/v1/tracks/a/stream');
 });
 
@@ -58,16 +60,20 @@ test('酷狗独立搜索和刷新，不占用 GD 请求额度', async t => {
   assert.equal(api.quota().used, 0);
 });
 
-test('咪咕过滤收费、试听和非平台地址', async t => {
+test('咪咕展示 VIP，排除重复项、试听地址和非平台地址', async t => {
   const row = { name: '歌', contentId: '123', copyrightId: '014X', chargeAuditions: '0',
     rateFormats: [{ formatType: 'PQ', price: '0' }] };
   t.mock.method(global, 'fetch', async url => {
     if (url.hostname === 'c.musicapp.migu.cn') return Response.json({ code: '000000',
-      songResultData: { result: [row, { ...row, chargeAuditions: '1' }, { ...row, rateFormats: [] }] } });
+      songResultData: { result: [row, { ...row, chargeAuditions: '1' }, { ...row, rateFormats: [] },
+        { ...row, contentId: '456', chargeAuditions: '1', rateFormats: [{ formatType: 'PQ', showTag: ['vip'] }] }] } });
     return Response.json({ code: '000000', data: { auditionsLength: 60, url: 'https://cdn.migu.cn/clip.mp3' } });
   });
   const songs = await api.search({ source: 'migu', name: '歌' });
-  assert.deepEqual(songs.map(s => s.id), ['123-014X']);
+  assert.deepEqual(songs.filter(s => !s.access).map(s => s.id), ['123-014X']);
+  assert.equal(songs.length, 2);
+  assert.equal(songs[1].access, 'VIP');
+  await assert.rejects(api.trackUrl(songs[1]), /播放限制/);
   await assert.rejects(api.trackUrl(songs[0]), /音频地址/);
   assert.equal((await api.pic({ source: 'migu', id: 'https://migu.cn.example.com/a' })).url, '');
 });

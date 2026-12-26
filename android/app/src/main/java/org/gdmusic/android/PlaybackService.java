@@ -12,7 +12,7 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -32,6 +32,8 @@ public final class PlaybackService extends MediaSessionService {
                 .setDefaultRequestProperties(Collections.singletonMap("Referer", WebsiteApi.ORIGIN + "/"));
         var resolver = new ResolvingDataSource.Factory(new DefaultDataSource.Factory(this, http), spec -> {
             Uri track = spec.uri;
+            // HLS 的分片 URI 由播放清单提供，只有首个 gdtrack 地址需要解析。
+            if ("https".equals(track.getScheme()) && "hls.streetvoice.cn".equals(track.getHost())) return spec;
             MusicSource source = MusicSource.fromId(track.getAuthority(), null);
             String id = track.getLastPathSegment();
             if (!"gdtrack".equals(track.getScheme()) || source == null || id == null) {
@@ -47,6 +49,7 @@ public final class PlaybackService extends MediaSessionService {
                 return spec.withUri(Uri.fromFile(downloaded));
             }
             try {
+                if (track.getQueryParameter("access") != null) throw new MusicApi.NoAudio();
                 String url = MusicApi.INSTANCE.audioUrl(this, source, id, originalId, quality);
                 return spec.withUri(Uri.parse(url));
             } catch (IOException error) {
@@ -54,7 +57,7 @@ public final class PlaybackService extends MediaSessionService {
                 throw error;
             }
         });
-        var media = new ProgressiveMediaSource.Factory(resolver)
+        var media = new DefaultMediaSourceFactory(resolver)
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy() {
                     @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
                         return PlaybackRecovery.missingAudio(info.exception)

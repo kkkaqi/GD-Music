@@ -116,6 +116,7 @@ class AudioCache {
   }
   async resolve(p) { return this.lookup(p) || this.resolver(p, { refresh: p.refresh === true }); }
   ensure(p) {
+    if (p.access) return Promise.reject(Error('该歌曲有下载限制'));
     if (!canDownload(p.source)) return Promise.reject(Error('该音源仅支持在线播放，不提供音频下载'));
     const key = this.key(p);
     const found = this.lookup(p);
@@ -203,8 +204,9 @@ class AudioCache {
   }
   syncFavorites(tracks, br = '320', unliked = null) {
     const valid = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.id != null);
-    this.streamOnly = valid.filter(t => !canDownload(t.source)).length;
-    this.wanted = new Map(valid.filter(t => canDownload(t.source)).map(t => {
+    this.restricted = valid.filter(t => t.access).length;
+    this.streamOnly = valid.filter(t => !t.access && !canDownload(t.source)).length;
+    this.wanted = new Map(valid.filter(t => !t.access && canDownload(t.source)).map(t => {
       const p = { source: t.source || 'netease', id: String(t.id), url_id: t.url_id, br, name: t.name, artist: t.artist };
       return [this.key(p), p];
     }));
@@ -311,7 +313,7 @@ class AudioCache {
       else if (this.failures.has(key)) failed++;
       else if (this.retries.has(key)) retrying++;
     }
-    return { total: this.wanted.size, ready, failed, retrying, streamOnly: this.streamOnly, active: this.active, directory: this.musicDir,
+    return { total: this.wanted.size, ready, failed, retrying, streamOnly: this.streamOnly, restricted: this.restricted || 0, active: this.active, directory: this.musicDir,
       waitSeconds: Math.max(0, Math.ceil((this.waitUntil - this.now()) / 1000)), waitReason: this.waitReason };
   }
   async serve(request) {

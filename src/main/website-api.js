@@ -77,12 +77,14 @@ class WebsiteApi {
           const value = params.types.startsWith('search') ? params.name : params.id;
           const encoded = encodeURIComponent(String(value)).replace(/[!'()*]/g,
             char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+          if (typeof crc32 !== 'function') return { unavailable: true };
           const s = crc32(encoded);
           const response = await fetch('/api.php?' + new URLSearchParams({ ...params, s }),
             { signal: AbortSignal.timeout(20000) });
           return { status: response.status, body: await response.text(),
             retryAfter: response.headers.get('retry-after') };
         })()`), 25000);
+        if (result.unavailable) throw Object.assign(Error('GD 网页暂不可用'), { code: 'GD_UNAVAILABLE' });
         return new Response(result.body, { status: result.status,
           headers: result.retryAfter ? { 'Retry-After': result.retryAfter } : {} });
       } catch (err) {

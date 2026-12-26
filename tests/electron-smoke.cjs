@@ -11,6 +11,8 @@ const name = '<img src=x data-review-injection=1>测试歌单';
 const playlistTracks = ['测试', '快捷键第二首', '快捷键第三首'].map((name, i) => ({
   id: String(i + 1), name, source: 'netease', artist: ['歌手'],
 }));
+playlistTracks[0].artist.push('合唱歌手');
+playlistTracks[0].album = '测试专辑';
 fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ playlists: [{ id: 'smoke', name, tracks: playlistTracks }] }));
 dialog.showSaveDialog = async () => ({ canceled: false, filePath: exported });
 globalShortcut.register = () => false;
@@ -22,8 +24,15 @@ Tray.prototype.setContextMenu = function(menu) {
   return nativeSetContextMenu.call(this, menu);
 };
 const api = require('../src/main/api');
-api.search = async params => params.name.includes('媒体换源测试') ?
-  [{id:'recovery-alt',name:'媒体换源测试',source:params.source,artist:['测试']}] : [];
+const metadataSearches = [];
+api.search = async params => {
+  if (['合唱歌手', '测试专辑'].includes(params.name)) {
+    metadataSearches.push([params.name, params.album]);
+    return playlistTracks;
+  }
+  return params.name.includes('媒体换源测试') ?
+    [{id:'recovery-alt',name:'媒体换源测试',source:params.source,artist:['测试']}] : [];
+};
 api.pic = async () => ({ url: '' });
 api.lyric = async () => ({
   lyric: [
@@ -207,6 +216,18 @@ app.whenReady().then(async () => {
     assert.ok((await js("document.querySelector('.modal-body').textContent")).includes(name)); checks.push('sidebar untrusted name is text');
     await js("document.querySelector('.modal .btn.ghost').click(); document.querySelector('.playlist-nav .menu-item').click()");
     await waitFor("!!document.querySelector('.coll-actions .danger')");
+    const beforeSearch = await js("document.querySelector('.pl-title').textContent");
+    await js("document.querySelector('.trow .c-album button').click()");
+    await waitFor("document.querySelector('#searchInput').value === '测试专辑' && document.querySelector('.chk input').checked && !!document.querySelector('.trow .c-artist button')");
+    await js("document.querySelectorAll('.trow .c-artist button')[1].click()");
+    await waitFor("document.querySelector('#searchInput').value === '合唱歌手' && !document.querySelector('.chk input').checked && !!document.querySelector('.trow')");
+    assert.deepEqual(metadataSearches, [['测试专辑', true], ['合唱歌手', false]]);
+    assert.equal(await js("document.querySelector('.pl-title').textContent"), beforeSearch);
+    await js("document.querySelector('button[title=后退]').click()");
+    await waitFor("document.querySelector('#searchInput').value === '测试专辑' && document.querySelector('.chk input').checked");
+    await js("document.querySelector('button[title=后退]').click()");
+    await waitFor("!!document.querySelector('.coll-actions .danger')");
+    checks.push('artist and album searches update the search bar without starting playback');
     await js("document.querySelector('.coll-actions .danger').click()");
     await waitFor("!!document.querySelector('.modal')");
     assert.equal(await js("!!document.querySelector('.modal [data-review-injection]')"), false); checks.push('collection untrusted name is text');

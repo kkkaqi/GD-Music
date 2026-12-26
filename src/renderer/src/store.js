@@ -50,6 +50,7 @@ export const ui = reactive({
   libraryLoaded: false,
   view: 'discover',
   collection: null,
+  searchInput: '',
   search: { q: '', source: 'netease', album: false, page: 0, tracks: [], done: true, ran: false, loading: false },
   history: [],
   historyPos: -1,
@@ -520,6 +521,7 @@ function applyHistory(spec) {
     ui.view = 'discover';
   } else if (spec.type === 'search') {
     Object.assign(ui.search, spec.search, { loading: false });
+    ui.searchInput = ui.search.q;
     ui.view = 'search';
   } else if (spec.type === 'collection') {
     ui.collection = spec.spec;
@@ -535,19 +537,39 @@ export function goSearchView() {
 
 let searchSeq = 0;
 
-export async function runSearch(q, { append = false } = {}) {
+function localResults(source, query) {
+  const matches = new Map();
+  const terms = query.toLowerCase().split(/\s+/);
+  for (const list of [S.favorites, S.recent, S.queue, ...S.playlists.map(p => p.tracks)]) {
+    for (const t of list || []) {
+      if (t.source !== source || matches.has(t.id)) continue;
+      const text = [t.name, ...(t.artist || []), t.album].join(' ').toLowerCase();
+      if (terms.every(term => text.includes(term))) matches.set(t.id, { ...t, catalog: '仅本地曲库' });
+    }
+  }
+  return [...matches.values()];
+}
+
+export async function runSearch(q, { append = false, album = ui.search.album } = {}) {
   const query = String(q || '').trim();
   if (!query) return;
   if (append && (ui.search.loading || ui.search.done)) return;
   const seq = ++searchSeq;
 
   if (!append) {
+    ui.searchInput = query;
+    if (album && !SOURCES.find(s => s.value === S.source)?.album) {
+      album = false;
+      toast('当前音源不支持专辑模式，已按专辑名搜索歌曲');
+    }
     Object.assign(ui.search, {
       q: query,
       source: S.source,
-      album: ui.search.album,
+      album,
       page: 0,
       tracks: [],
+      error: '',
+      alternate: '',
       done: false,
       ran: true,
       loading: true,
@@ -561,18 +583,38 @@ export async function runSearch(q, { append = false } = {}) {
   const sourceConfig = SOURCES.find(s => s.value === ui.search.source);
   const pageSize = sourceConfig?.pageSize || 20;
   try {
-    const tracks = await Api.search({
+    let tracks = await Api.search({
       source: ui.search.source,
       name: query,
       count: pageSize,
       pages: page,
       album: ui.search.album,
+    }).catch(err => {
+      if (append || ui.search.album || seq !== searchSeq) throw err;
+      ui.search.error = err.message;
+      return [];
     });
     if (seq !== searchSeq) return;
+    if (!tracks.length && !append && !ui.search.album) {
+      tracks = localResults(ui.search.source, query);
+      // 仅用户主动搜索可推荐其他平台。播放器的同曲匹配继续严格限定原平台。
+      if (!tracks.length && sourceConfig) {
+        const other = sourceConfig.value === 'migu' ? 'kugou' : 'migu';
+        try {
+          tracks = await Api.search({ source: other, name: query, count: 20, pages: 1, album: false });
+        } catch (err) {
+          if (seq !== searchSeq) return;
+          ui.search.error = [ui.search.error || '当前音源无结果', '其他音源查询失败：' + err.message].join(' · ');
+        }
+        if (seq !== searchSeq) return;
+        if (tracks.length) ui.search.alternate = other;
+      }
+    }
     ui.search.page = page;
     ui.search.tracks = ui.search.tracks.concat(tracks);
-    // 直连源会过滤试听和付费曲目，返回不足一页时仍可能有下一页。
-    ui.search.done = sourceConfig?.direct ? tracks.length === 0 : tracks.length < pageSize;
+    // 备用目录和本地结果没有 GD 页码，不混入其它接口的下一页。
+    ui.search.done = !!tracks[0]?.catalog || !!ui.search.alternate ||
+      (sourceConfig?.direct ? tracks.length === 0 : tracks.length < pageSize);
     const top = ui.history[ui.historyPos];
     if (top && top.type === 'search') {
       top.search = { ...ui.search, loading: false };
@@ -581,7 +623,7 @@ export async function runSearch(q, { append = false } = {}) {
     if (seq !== searchSeq) return;
     toast(err.message, 'err');
     // 追加失败不代表已到末页，保留按钮供重试。
-    if (!append) ui.search.done = true;
+    if (!append) Object.assign(ui.search, { done: true, error: err.message });
   } finally {
     if (seq === searchSeq) {
       ui.search.loading = false;
