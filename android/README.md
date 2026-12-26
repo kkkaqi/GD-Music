@@ -1,6 +1,6 @@
 # GD Music Android
 
-GD Music 需要 Android 8.0 或更新版本。请从 [Android v1.2.5 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.5) 下载 APK。
+GD Music 需要 Android 8.0 或更新版本。请从 [Android v1.2.4 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.4) 下载当前正式版 APK。以下说明对应 v1.2.5 源码，正式签名的 APK 尚未发布。
 
 - **发现** 展示推荐音乐与搜索，右上角可切换搜索音源。支持网易云、酷狗音乐、咪咕音乐、街声、Audius、TIDAL、Qobuz、哔哩哔哩、Apple Music、YouTube Music 和 Embeat。
 - **播放** 显示封面、进度、音质和两行同步歌词。点歌词可打开全屏歌词，点底部播放条的封面或歌名也可进入播放。系统媒体通知支持后台控制。

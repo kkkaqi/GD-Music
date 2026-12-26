@@ -20,9 +20,9 @@ GD Music 是一款音乐播放器，提供 **Windows 桌面端（Electron + Vue 
 
 ### Android
 
-在 [Android v1.2.5 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.5) 下载 APK，支持 Android 8.0 及更新版本。
+当前可安装的正式版为 [Android v1.2.4](https://github.com/kkkaqi/GD-Music/releases/tag/android-v1.2.4)，支持 Android 8.0 及更新版本。v1.2.5 的源码已更新，正式签名的 APK 尚未发布。
 
-## Windows v1.0.14 和 Android v1.2.5 更新
+## Windows v1.0.14 和 Android v1.2.5 源码更新
 
 - **搜索**。优先使用所选平台的可用接口。查询失败时尝试备用目录、同平台本地记录和其他音源，结果栏显示实际来源。平台返回的 VIP、付费和受限曲目可搜索和收藏，已标记受限的歌曲不会自动下载。
 - **Windows**。点击歌曲列表中的歌手名可搜索该歌手，合唱曲目可分别点击。点击专辑名会启用专辑模式，不支持该模式的音源会按专辑名搜索歌曲。搜索时保持当前播放。
