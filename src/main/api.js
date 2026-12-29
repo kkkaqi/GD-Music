@@ -175,9 +175,16 @@ async function request(params, ttl, options = {}) {
     }
     checkWebsite();
     // 搜索、歌词、封面可能同时排队。首个请求发现网页不可用后，其他前台请求立即换源。
-    await gate.acquire(transport && !options.background ? {
-      ...options, onWait(ms) { checkWebsite(); options.onWait?.(ms); },
-    } : options);
+    const priority = options.priority ?? ({ url: 0, lyric: 2, pic: 3 }[params.types] ?? 1);
+    await gate.acquire({ ...options, priority, onWait(ms) {
+      if (!options.background) {
+        checkWebsite();
+        if (ms > 7000 && options.interactive) {
+          throw Object.assign(Error('GD 正在限流，请稍后重试'), { status: 429, retryAfterMs: ms });
+        }
+      }
+      options.onWait?.(ms);
+    } });
     if (!options.background) checkWebsite();
     stats.requests++;
     const url = `${BASE}?${query}`;
@@ -252,7 +259,7 @@ function normalizeTrack(item, source) {
   };
 }
 
-async function search({ source = 'netease', name, count = 20, pages = 1, album = false }) {
+async function search({ source = 'netease', name, count = 20, pages = 1, album = false, purpose }) {
   if (!name || !String(name).trim()) throw new Error('请输入搜索关键词');
   if (album && directSources.has(source)) throw new Error('该音源仅支持歌曲搜索');
   const websiteAlbum = album && !publicSources.has(source);
@@ -271,11 +278,12 @@ async function search({ source = 'netease', name, count = 20, pages = 1, album =
   };
   let failure;
   try {
-    const result = normalize(await request(params, album ? TTL.album : TTL.search, first ? {
+    const result = normalize(await request(params, album ? TTL.album : TTL.search, {
+      priority: purpose === 'play' ? 0 : purpose === 'recommend' ? 4 : 1,
       onWait(ms) {
-        if (ms > 7000) throw Error('GD 正在限流，请稍后重试');
+        if (first && ms > 7000) throw Object.assign(Error('GD 正在限流，请稍后重试'), { status: 429, retryAfterMs: ms });
       },
-    } : {}));
+    }));
     if (result.length || !first) return result;
   } catch (err) {
     if (!first || !catalog.supports(source)) throw err;
@@ -285,7 +293,11 @@ async function search({ source = 'netease', name, count = 20, pages = 1, album =
   try {
     return normalize(await request(params, 15 * 60000, { catalog: true }));
   } catch (err) {
-    throw Error((failure?.message || 'GD 没有结果') + '，备用目录查询失败', { cause: err });
+    // 两个目录都失败时仍须向音源管理报告原请求的限流状态和等待时间。
+    const reason = failure || err;
+    throw Object.assign(Error((failure?.message || 'GD 没有结果') + '，备用目录查询失败', { cause: err }), {
+      status: reason?.status, retryAfterMs: reason?.retryAfterMs, code: reason?.code,
+    });
   }
 }
 
@@ -300,13 +312,13 @@ async function trackUrl({ source = 'netease', id, url_id, br = '320', access }, 
   if (!cacheable(params, data) && alternate && String(alternate) !== String(primary)) {
     data = await request({ ...params, id: alternate }, TTL.url, options);
   }
-  if (!cacheable(params, data)) throw new Error('未能获取该歌曲的音频地址，请稍后重试');
-  return { url: data.url, br: Number(data.br) || Number(br), size: Number(data.size) || 0 };
+  if (!cacheable(params, data)) throw Object.assign(new Error('未能获取该歌曲的音频地址，请稍后重试'), { trackOnly: true });
+  return { url: data.url, br: Number(data.br) || Number(br), actualBr: Number(data.br) || null, size: Number(data.size) || 0 };
 }
 
-async function pic({ source = 'netease', id, size = '500' }) {
+async function pic({ source = 'netease', id, size = '500', purpose }) {
   if (!id) return { url: '' };
-  const data = await request({ types: 'pic', source, id, size }, TTL.pic);
+  const data = await request({ types: 'pic', source, id, size }, TTL.pic, { priority: purpose === 'recommend' ? 4 : 3 });
   return { url: (data && data.url) || '' };
 }
 

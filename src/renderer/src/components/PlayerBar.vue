@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import Icon from './Icon.vue';
 import SliderBar from './SliderBar.vue';
+import { updateGain } from '../transitions';
 import { desktopLyrics, toggleDesktopLyrics } from '../desktop-lyrics-sync';
 import { S, ui, fmtTime, QUALITIES, isLiked, toggleLike, currentTrack } from '../store';
 import {
@@ -49,7 +50,7 @@ function onProgressChange(v) {
 
 function onVolumeInput(v) {
   volDrag.value = v;
-  audio.volume = v;
+  updateGain(audio, v);
   audio.muted = false;
   muted.value = false;
 }
@@ -84,6 +85,7 @@ function likeCurrent() {
         <div class="pl-artist">
           {{ currentTrack ? currentTrack.artist.join(' / ') || '未知歌手' : '挑一首歌开始吧' }}
         </div>
+        <div v-if="player.streamLabel" class="pl-stream" :title="player.streamLabel">{{ player.streamLabel }}</div>
       </div>
       <button
         class="icon-btn"

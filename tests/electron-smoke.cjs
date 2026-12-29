@@ -92,6 +92,8 @@ app.whenReady().then(async () => {
   try {
     const win = BrowserWindow.getAllWindows()[0];
     const wc = win.webContents;
+    // 测试隐藏窗口，仍需正常合成滚动帧，并像前台窗口一样分发 scrollend。
+    wc.setBackgroundThrottling(false);
     assert.ok(nativeTray && !nativeTray.isDestroyed(), '启动后必须创建原生托盘图标');
     assert.deepEqual(nativeTrayMenu.items.map(item => item.label), ['打开GD-Music', '退出']);
     const originalWindowMethods = { show: win.show, focus: win.focus, restore: win.restore, isMinimized: win.isMinimized };
@@ -265,7 +267,10 @@ app.whenReady().then(async () => {
     const overlay = BrowserWindow.getAllWindows().find(w => w !== win);
     assert.ok(overlay, '桌面歌词创建独立窗口');
     if (overlay.webContents.isLoading()) await new Promise(resolve => overlay.webContents.once('did-finish-load', resolve));
-    const overlayJs = code => overlay.webContents.executeJavaScript(code);
+    const overlayJs = async code => {
+      try { return await overlay.webContents.executeJavaScript(code); }
+      catch (error) { throw new Error('桌面歌词测试执行失败 ' + code.slice(0, 180), { cause: error }); }
+    };
     const overlayBounds = overlay.getBounds();
     const cursorInside = () => { const b = overlay.getBounds(); return { x: b.x + b.width / 2, y: b.y + 30 }; };
     const cursorOutside = () => { const b = overlay.getBounds(); return { x: b.x - 50, y: b.y - 50 }; };
@@ -390,7 +395,9 @@ app.whenReady().then(async () => {
     await overlayJs("window.desktopLyrics.configure({fontSize:32});document.querySelector('button[title=播放]')?.click()");
     await overlayWait("getComputedStyle(document.querySelector('.current-line')).fontSize==='32px'");
     checks.push('font preset submenu replaces slider, supports 12px, selection state and persistence, preserves background control');
-    await overlayJs("document.querySelector('button[title=暂停]')?.click()");
+    await overlayWait("!!document.querySelector('button[title=暂停]')");
+    await overlayJs("document.querySelector('button[title=暂停]').click()");
+    await overlayWait("!!document.querySelector('button[title=播放]')");
     const nativeSetBounds = overlay.setBounds.bind(overlay);
     const resizeTrace = [];
     overlay.setBounds = (bounds, ...args) => { resizeTrace.push({ ...bounds, time: Date.now() }); return nativeSetBounds(bounds, ...args); };
@@ -415,6 +422,7 @@ app.whenReady().then(async () => {
     await overlayJs("document.querySelector('button[title=暂停]').click()");
     await overlayWait("!!document.querySelector('button[title=播放]')");
     await overlayJs("document.querySelector('button[title=播放]').click()");
+    await overlayWait("!!document.querySelector('button[title=暂停]')");
     await overlayWait("document.querySelector('.current-line').textContent==='下一句歌词'");
     await overlayWait("document.querySelector('.current-translation')?.textContent==='第二句中文翻译'");
     assert.equal(await overlayJs("!!document.querySelector('.next-translation')"), false);
@@ -483,18 +491,30 @@ app.whenReady().then(async () => {
     const followTop = await js(lyricsScrollTop);
     const lyricRect = await js("document.querySelector('.lyrics-scroll').getBoundingClientRect().toJSON()");
     const wheelAtLyrics = async deltaY => {
+      const x = Math.round(lyricRect.left + lyricRect.width / 2);
+      const y = Math.round(lyricRect.top + lyricRect.height / 2);
+      await wc.capturePage();
+      assert.ok(await js(`document.querySelector('.lyrics-scroll').contains(document.elementFromPoint(${x}, ${y}))`),
+        '歌词面板应接收滚轮事件');
+      wc.sendInputEvent({ type: 'mouseMove', x, y });
       await js(`(() => {
         const box = document.querySelector('.lyrics-scroll');
         delete box.dataset.scrollEnded;
+        delete box.dataset.wheelDelta;
+        box.addEventListener('wheel', event => { box.dataset.wheelDelta = event.deltaY; }, { once: true, passive: true });
         box.addEventListener('scrollend', () => { box.dataset.scrollEnded = 'true'; }, { once: true });
       })()`);
-      wc.sendInputEvent({
-        type: 'mouseWheel',
-        x: Math.round(lyricRect.left + lyricRect.width / 2),
-        y: Math.round(lyricRect.top + lyricRect.height / 2),
-        deltaY,
-      });
-      await waitFor("document.querySelector('.lyrics-scroll').dataset.scrollEnded === 'true'");
+      wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaY });
+      try {
+        await waitFor("document.querySelector('.lyrics-scroll').dataset.scrollEnded === 'true'");
+        assert.ok(await js("Number(document.querySelector('.lyrics-scroll').dataset.wheelDelta) !== 0 && !!document.querySelector('.lyrics-scroll').dataset.wheelDelta"));
+      } catch (err) {
+        console.error('歌词滚动状态', deltaY, await js(`(() => {
+          const box = document.querySelector('.lyrics-scroll');
+          return [document.visibilityState, box.dataset.wheelDelta, box.scrollTop, box.scrollHeight, box.clientHeight];
+        })()`));
+        throw err;
+      }
     };
     await wheelAtLyrics(-300);
     const downTop = await js(lyricsScrollTop);
@@ -600,6 +620,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(fs.readFileSync(manualDownload.data.filePath), wav);
     await js("document.querySelector('.coll-info input[type=checkbox]').click()");
     checks.push('opt-in unlike clears audio cache and preserves manual export');
+    await require('./electron-library.cjs')({ dir, dialog, wc, waitFor, wav, checks });
     assert.deepEqual(rendererErrors, [], '渲染进程不应出现跨窗口数据克隆等错误');
     await js("document.querySelector('button[title=新建歌单]').click()");
     await waitFor("!!document.querySelector('.modal input')");
@@ -617,5 +638,10 @@ app.whenReady().then(async () => {
       } catch (err) { console.error(err); app.exit(1); }
     });
     nativeTrayMenu.items[1].click();
-  } catch (err) { console.error(err); clearTimeout(watchdog); app.exit(1); }
+  } catch (err) {
+    console.error('最后通过的检查', checks.at(-1), rendererErrors);
+    console.error(err);
+    clearTimeout(watchdog);
+    app.exit(1);
+  }
 });

@@ -7,21 +7,26 @@ const { pipeline } = require('node:stream/promises');
 const { setImmediate: yieldToUI } = require('node:timers/promises');
 const { retryAfterMs } = require('./request-gate');
 const { audioExtension, AUDIO_EXTENSIONS } = require('./audio-format');
+const { mediaResponse } = require('./media-response');
+const { MusicFolders } = require('./music-folders');
 const { publishAudio, retireLegacyPath, isAudioName, removeAudio } = require('./audio-files');
 const MAX_AUTO_RETRIES = 3;
 const qualities = require('../shared/qualities.json');
 const musicSources = require('../shared/music-sources.json');
-const canDownload = source => musicSources.find(s => s.value === source)?.download !== false;
+const canDownload = source => source !== 'local' && musicSources.find(s => s.value === source)?.download !== false;
 
 // 完整文件才发布；按音源、歌曲、请求音质隔离，重启后无需在线解析地址。
 class AudioCache {
   constructor(dir, resolver, fetcher = fetch) {
     this.dir = dir;
-    this.musicDir = path.join(dir, '音乐');
+    this.folders = new MusicFolders(dir);
+    this.defaultDir = this.folders.defaultDir;
     this.resolver = resolver;
     this.fetcher = fetcher;
     this.inflight = new Map();
     this.wanted = new Map();
+    this.ready = new Set();
+    this.selection = null;
     this.failures = new Map();
     this.refreshWanted = new Set();
     this.worker = null;
@@ -36,17 +41,19 @@ class AudioCache {
     this.streamOnly = 0;
     this.inactivityTimeoutMs = 120000;
   }
+  get musicDir() { return this.folders.current; }
+  chooseDirectory(folder) { return this.folders.choose(folder); }
   key(p) {
     return crypto.createHash('sha256').update(JSON.stringify([p.source || 'netease', String(p.id), String(p.br || '320')])).digest('hex');
   }
-  read(key) {
+  read(key, checkStorage = false) {
     try {
       const meta = JSON.parse(fs.readFileSync(path.join(this.dir, key + '.json'), 'utf8'));
       const ext = AUDIO_EXTENSIONS.has(meta.ext) ? meta.ext : 'audio';
       const named = isAudioName(meta.filename, ext);
       if (!(meta.size > 0)) return null;
       const candidates = [];
-      if (named) candidates.push(path.join(this.musicDir, meta.filename));
+      if (named) candidates.push(path.join(this.folders.resolve(meta.folderId), meta.filename));
       candidates.push(path.join(this.dir, key + '.' + ext));
       // 早期迁移只修正了索引的格式，哈希路径上仍可能是 .mp3。
       if (ext === 'flac') candidates.push(path.join(this.dir, key + '.mp3'));
@@ -65,9 +72,12 @@ class AudioCache {
         } else if (ext === 'flac') return null;
       }
       return { ...meta, file, url: `app://bundle/audio-cache/${key}`, cached: true };
-    } catch { return null; }
+    } catch (error) {
+      if (checkStorage && error.code === 'MUSIC_FOLDER') throw error;
+      return null;
+    }
   }
-  lookup(p) { return this.read(this.key(p)); }
+  lookup(p, checkStorage) { return this.read(this.key(p), checkStorage); }
   async organize(state) {
     const entries = await fs.promises.readdir(this.dir).catch(err => {
       if (err.code === 'ENOENT') return [];
@@ -81,7 +91,7 @@ class AudioCache {
       legacy.get(match[1]).push(file);
     }
     if (!legacy.size) return;
-    if (fs.lstatSync(this.musicDir, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+    if (fs.lstatSync(this.defaultDir, { throwIfNoEntry: false })?.isSymbolicLink()) return;
     const artists = new Map();
     const collect = tracks => {
       if (!Array.isArray(tracks)) return;
@@ -102,7 +112,7 @@ class AudioCache {
       try {
         const move = path.dirname(file) === this.dir;
         const target = move
-          ? publishAudio(this.musicDir, file, meta, { name: meta.name, artist }, path.join(this.dir, key + '.json'))
+          ? publishAudio(this.defaultDir, file, meta, { name: meta.name, artist }, path.join(this.dir, key + '.json'))
           : file;
         for (const name of files) {
           const original = path.join(this.dir, name);
@@ -114,13 +124,23 @@ class AudioCache {
       }
     }
   }
-  async resolve(p) { return this.lookup(p) || this.resolver(p, { refresh: p.refresh === true }); }
+  async resolve(p) {
+    const found = this.lookup(p);
+    if (found) return found;
+    const key = this.key(p);
+    if (this.ready.delete(key) && this.wanted.has(key)) this.start();
+    return this.resolver(p, { refresh: p.refresh === true, interactive: true,
+      priority: p.purpose === 'preload' ? 4 : 0 });
+  }
   ensure(p) {
     if (p.access) return Promise.reject(Error('该歌曲有下载限制'));
     if (!canDownload(p.source)) return Promise.reject(Error('该音源仅支持在线播放，不提供音频下载'));
     const key = this.key(p);
-    const found = this.lookup(p);
-    if (found) return Promise.resolve(found);
+    try {
+      const found = this.lookup(p, true);
+      if (found) return Promise.resolve(found);
+      this.folders.target();
+    } catch (error) { return Promise.reject(error); }
     if (this.inflight.has(key)) return this.inflight.get(key).task;
     const refresh = this.refreshWanted.delete(key);
     const controller = new AbortController();
@@ -192,7 +212,8 @@ class AudioCache {
       if (!size) throw Error('音频文件为空');
       if (expectedSize && size !== expectedSize) throw Object.assign(Error('音频文件下载不完整，请稍后重试'), { retryable: true });
       const ext = audioExtension(meta.url, type, 'audio', prefix);
-      publishAudio(this.musicDir, tmp, { size, type: ext === 'flac' ? 'audio/flac' : type,
+      publishAudio(this.folders.target(), tmp, { size, folderId: this.folders.selected,
+        actualBr: meta.actualBr === undefined ? meta.br : meta.actualBr, type: ext === 'flac' ? 'audio/flac' : type,
         ext, name: p.name, br: meta.br || p.br, source: p.source, id: p.id }, p, metaFile);
       return this.lookup(p);
     } finally {
@@ -203,7 +224,11 @@ class AudioCache {
     }
   }
   syncFavorites(tracks, br = '320', unliked = null) {
-    const valid = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.id != null);
+    const valid = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.id != null && t.source !== 'local');
+    if (unliked?.source === 'local') unliked = null;
+    const selection = JSON.stringify([br, valid.map(t => [t.source, t.id, t.url_id, t.name, t.artist, t.access])]);
+    if (!unliked && this.selection === selection) return;
+    this.selection = selection;
     this.restricted = valid.filter(t => t.access).length;
     this.streamOnly = valid.filter(t => !t.access && !canDownload(t.source)).length;
     this.wanted = new Map(valid.filter(t => !t.access && canDownload(t.source)).map(t => {
@@ -211,6 +236,7 @@ class AudioCache {
       return [this.key(p), p];
     }));
     for (const key of this.refreshWanted) if (!this.wanted.has(key)) this.refreshWanted.delete(key);
+    for (const key of this.ready) if (!this.wanted.has(key)) this.ready.delete(key);
     this.start();
     if (unliked?.id == null || valid.some(t => (t.source || 'netease') === (unliked.source || 'netease')
         && String(t.id) === String(unliked.id))) return;
@@ -220,7 +246,7 @@ class AudioCache {
       this.inflight.get(key)?.controller.abort(Object.assign(Error('已取消喜欢'), { unliked: true }));
       this.failures.delete(key);
       this.retries.delete(key);
-      try { removeAudio(this.dir, this.musicDir, key, unliked); }
+      try { removeAudio(this.dir, this.defaultDir, key, unliked, id => this.folders.resolve(id)); }
       catch (err) { failure = err; }
     }
     if (failure) throw failure;
@@ -236,26 +262,35 @@ class AudioCache {
       if (this.scanRequested) this.start();
     });
   }
-  async run() {
-    const ready = new Set();
-    for (;;) {
-      if (this.scanRequested) ready.clear();
-      this.scanRequested = false;
-      const jobs = [];
-      let checked = 0;
-      for (const [key, p] of this.wanted) {
-        if (this.failures.has(key) || ready.has(key)) continue;
-        if (this.lookup(p)) {
-          ready.add(key);
-          this.retries.delete(key);
-        }
-        else jobs.push([key, p]);
-        if (++checked % 8 === 0) {
-          await yieldToUI();
-          if (this.scanRequested) break;
-        }
+  needsFile(key, p) {
+    try {
+      if (!this.lookup(p, true)) {
+        this.folders.target();
+        return true;
       }
-      if (this.scanRequested) continue;
+      this.ready.add(key);
+    } catch (error) { this.failures.set(key, error.message); }
+    this.retries.delete(key);
+    return false;
+  }
+  async run() {
+    let jobs;
+    for (;;) {
+      // 排队和退避只查看内存里的任务。轮到该曲时 ensure 会再次检查实际文件。
+      if (!jobs || this.scanRequested) {
+        this.scanRequested = false;
+        jobs = [];
+        let checked = 0;
+        for (const [key, p] of this.wanted) {
+          if (this.failures.has(key) || this.ready.has(key)) continue;
+          if (this.needsFile(key, p)) jobs.push([key, p]);
+          if (++checked % 8 === 0) {
+            await yieldToUI();
+            if (this.scanRequested) break;
+          }
+        }
+        if (this.scanRequested) continue;
+      }
       if (!jobs.length) break;
       const now = this.now();
       const earliest = Math.min(...jobs.map(([key]) => this.retries.get(key)?.nextAt || 0));
@@ -275,7 +310,7 @@ class AudioCache {
       this.nextAttemptAt = now + 8000;
       try {
         await this.ensure(p);
-        ready.add(key);
+        if (this.wanted.has(key)) this.ready.add(key);
         this.retries.delete(key);
       } catch (err) {
         if (err.unliked) {
@@ -292,8 +327,12 @@ class AudioCache {
           } else {
             this.retries.set(key, { attempts, nextAt: this.pauseUntil, message: err.message });
           }
-        } else this.failures.set(key, err.message);
+        } else {
+          this.retries.delete(key);
+          this.failures.set(key, err.message);
+        }
       }
+      if (!this.retries.has(key)) jobs = jobs.filter(([id]) => id !== key);
       this.nextAttemptAt = Math.max(this.nextAttemptAt, this.now() + 8000);
       this.active = '';
     }
@@ -302,18 +341,23 @@ class AudioCache {
   }
   async idle() { while (this.worker) await this.worker; }
   retry() {
+    this.ready.clear();
     for (const key of this.failures.keys()) if (this.wanted.has(key)) this.refreshWanted.add(key);
     this.failures.clear();
     this.start();
   }
   status() {
     let ready = 0, failed = 0, retrying = 0;
-    for (const [key, p] of this.wanted) {
-      if (this.lookup(p)) ready++;
-      else if (this.failures.has(key)) failed++;
+    let directoryError = this.folders.error;
+    for (const key of this.wanted.keys()) {
+      if (this.ready.has(key)) ready++;
+      else if (this.failures.has(key)) {
+        failed++;
+        if (this.failures.get(key)?.includes('目录')) directoryError = this.failures.get(key);
+      }
       else if (this.retries.has(key)) retrying++;
     }
-    return { total: this.wanted.size, ready, failed, retrying, streamOnly: this.streamOnly, restricted: this.restricted || 0, active: this.active, directory: this.musicDir,
+    return { total: this.wanted.size, ready, failed, retrying, directoryError, streamOnly: this.streamOnly, restricted: this.restricted || 0, active: this.active, directory: this.musicDir,
       waitSeconds: Math.max(0, Math.ceil((this.waitUntil - this.now()) / 1000)), waitReason: this.waitReason };
   }
   async serve(request) {
@@ -321,18 +365,7 @@ class AudioCache {
     if (!/^[a-f0-9]{64}$/.test(key)) return new Response('Not found', { status: 404 });
     const meta = this.read(key);
     if (!meta) return new Response('Not found', { status: 404 });
-    let start = 0, end = meta.size - 1;
-    const range = request.headers.get('range');
-    if (range) {
-      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (!m || (!m[1] && !m[2])) return new Response(null, { status: 416 });
-      if (!m[1]) start = Math.max(0, meta.size - Number(m[2]));
-      else { start = Number(m[1]); if (m[2]) end = Math.min(Number(m[2]), end); }
-      if (start > end || start >= meta.size) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${meta.size}` } });
-    }
-    const headers = { 'Content-Type': meta.type, 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes' };
-    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${meta.size}`;
-    return new Response(request.method === 'HEAD' ? null : Readable.toWeb(fs.createReadStream(meta.file, { start, end })), { status: range ? 206 : 200, headers });
+    return mediaResponse(request, meta);
   }
 }
 module.exports = { AudioCache };

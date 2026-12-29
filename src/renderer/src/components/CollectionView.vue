@@ -29,6 +29,9 @@ async function refreshDownloads() {
 async function retryDownloads() {
   try { downloads.value = await Api.audio.retry(); } catch (err) { toast(err.message, 'err'); }
 }
+async function openFolder() {
+  try { await Api.audio.folder(); } catch (err) { toast(err.message, 'err'); }
+}
 onMounted(() => { refreshDownloads(); downloadTimer = setInterval(refreshDownloads, 1500); });
 onBeforeUnmount(() => clearInterval(downloadTimer));
 
@@ -139,7 +142,10 @@ function playAt(i) {
           <span v-else-if="downloads.active"> · 正在下载：{{ downloads.active }}</span>
           <span v-if="downloads.retrying"> · {{ downloads.retrying }} 首等待自动重试</span>
           <span v-if="downloads.failed"> · {{ downloads.failed }} 首失败 <button class="link-btn" @click="retryDownloads">重试</button></span>
-          · <button class="link-btn" @click="Api.audio.folder()">打开音频文件夹</button>
+          <span v-if="downloads.directoryError"> · {{ downloads.directoryError }}</span>
+          · <button class="link-btn" @click="openFolder">打开音频文件夹</button>
+          · <button v-if="downloads.ready === downloads.total && downloads.total" class="link-btn"
+             title="重新检查本地文件，按原设置补齐缺失的收藏" @click="retryDownloads">重新检查</button>
         </div>
         <label v-if="spec.type === 'favorites'" class="chk coll-meta"
                title="仅删除此后取消喜欢的歌曲在应用内下载的所有音质，保留单独另存的文件">

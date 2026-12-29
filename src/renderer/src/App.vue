@@ -5,6 +5,8 @@ import Sidebar from './components/Sidebar.vue';
 import DiscoverView from './components/DiscoverView.vue';
 import SearchView from './components/SearchView.vue';
 import CollectionView from './components/CollectionView.vue';
+import SettingsView from './components/SettingsView.vue';
+import LocalView from './components/LocalView.vue';
 import PlayerBar from './components/PlayerBar.vue';
 import NowPlaying from './components/NowPlaying.vue';
 import QueuePanel from './components/QueuePanel.vue';
@@ -13,11 +15,13 @@ import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
 import WindowFrame from './components/WindowFrame.vue';
 
-import { S, ui, loadState, goDiscover, currentTrack, coverUrl, serialize } from './store';
+import { S, ui, loadState, goDiscover, currentTrack, coverUrl, saveNow } from './store';
 import { player, audio, togglePlay, next, prev, nudge, setVolume } from './player';
 import { menu, modal, closeMenu, resolveModal, focusSearchEl } from './ui';
 import { Api } from './api';
 import { initDesktopLyrics } from './desktop-lyrics-sync';
+import { checkRelease } from './release-check';
+let updateTimer;
 let stopDesktopLyrics;
 let stopBeforeQuit;
 
@@ -103,7 +107,7 @@ function onCtx(e) {
 }
 
 function onUnload() {
-  return Api.state.save(JSON.parse(JSON.stringify(serialize())));
+  if (ui.libraryLoaded) return saveNow();
 }
 
 async function boot() {
@@ -112,14 +116,17 @@ async function boot() {
   if (S.queue.length) {
     const t = currentTrack.value;
     if (t) {
-      coverUrl(t).then((u) => {
-        if (u) player.cover = u;
+      coverUrl(t, '500', 'recommend').then((u) => {
+        if (u && t === currentTrack.value) player.cover = u;
       });
     }
     player.position = S.lastTime || 0;
   }
   goDiscover();
   ui.libraryLoaded = true;
+  if (!ui.libraryError && S.autoUpdate) {
+    updateTimer = setTimeout(() => { if (S.autoUpdate) checkRelease(false); }, 15000);
+  }
 }
 
 onMounted(() => {
@@ -133,6 +140,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(updateTimer);
   stopDesktopLyrics?.();
   stopBeforeQuit?.();
   document.removeEventListener('keydown', onKey);
@@ -148,9 +156,12 @@ onBeforeUnmount(() => {
     <div class="body">
       <Sidebar />
       <main ref="contentEl" class="content">
+        <p v-if="ui.libraryError" role="alert" class="library-error">{{ ui.libraryError }}</p>
         <DiscoverView v-if="ui.view === 'discover'" />
         <SearchView v-else-if="ui.view === 'search'" />
+        <LocalView v-else-if="ui.view === 'collection' && ui.collection?.type === 'local'" />
         <CollectionView v-else-if="ui.view === 'collection'" />
+        <SettingsView v-else-if="ui.view === 'settings'" />
       </main>
     </div>
     <PlayerBar />
@@ -163,3 +174,7 @@ onBeforeUnmount(() => {
   <ToastHost />
   <WindowFrame />
 </template>
+
+<style scoped>
+.library-error { margin: 12px 24px; padding: 10px 14px; border-radius: 10px; background: #fff1d7; color: #7a470f; }
+</style>

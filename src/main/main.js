@@ -24,9 +24,13 @@ const { pathToFileURL } = require('node:url');
 const api = require('./api');
 const store = require('./store');
 const { AudioCache } = require('./audio-cache');
+const { LocalLibrary } = require('./local-library');
+const { registerLibrary } = require('./library-ipc');
+const { ReleaseChecker } = require('./releases');
+let releases;
+let localMusic;
 const { audioName } = require('./audio-files');
 let audioCache;
-let libraryState;
 const { WebsiteApi } = require('./website-api');
 let websiteApi;
 const { DesktopLyrics } = require('./desktop-lyrics');
@@ -75,6 +79,7 @@ function serveRenderer() {
     try {
       const url = new URL(request.url);
       if (url.hostname === 'bundle' && url.pathname.startsWith('/audio-cache/')) return audioCache.serve(request);
+      if (url.hostname === 'bundle' && url.pathname.startsWith('/local/')) return localMusic.serve(request);
       let pathname = decodeURIComponent(url.pathname);
       if (!pathname || pathname === '/') pathname = '/index.html';
       const filePath = path.normalize(path.join(RENDERER_DIST, pathname));
@@ -272,7 +277,8 @@ function wrap(fn) {
     try {
       return { ok: true, data: await fn(payload || {}) };
     } catch (err) {
-      return { ok: false, error: err && err.message ? err.message : String(err) };
+      return { ok: false, error: err?.message || String(err), status: err?.status,
+        retryAfterMs: err?.retryAfterMs, code: err?.code, trackOnly: err?.trackOnly };
     }
   };
 }
@@ -298,12 +304,12 @@ for (const [channel, action] of [
     }
   });
 }
-ipcMain.handle('api:url', wrap((params) => audioCache.resolve(params)));
+ipcMain.handle('api:url', wrap((params) => params.source === 'local' ? localMusic.resolve(params.id) : audioCache.resolve(params)));
 ipcMain.handle('audio:status', wrap(async () => audioCache.status()));
 ipcMain.handle('audio:retry', wrap(async () => { audioCache.retry(); return audioCache.status(); }));
 ipcMain.handle('audio:folder', wrap(async () => {
-  fs.mkdirSync(audioCache.musicDir, { recursive: true });
-  await shell.openPath(audioCache.musicDir);
+  const error = await shell.openPath(audioCache.folders.open());
+  if (error) throw Error('无法打开音乐目录，' + error);
   return true;
 }));
 ipcMain.handle('api:pic', wrap(api.pic));
@@ -311,20 +317,16 @@ ipcMain.handle('api:lyric', wrap(api.lyric));
 ipcMain.handle('api:quota', wrap(async () => api.quota()));
 ipcMain.handle('api:playlist', wrap(api.playlist));
 
-// 首屏和后台下载共享同一份状态。启动期间的收藏变动也必须以最新保存为准。
-function currentLibrary() {
-  return libraryState ??= store.load();
+function handleMain(channel, fn) {
+  const handle = wrap(fn);
+  ipcMain.handle(channel, (event, payload) => mainSender(event) ? handle(event, payload)
+    : { ok: false, error: '仅主窗口可访问音乐资料' });
 }
-ipcMain.handle('state:load', wrap(async () => currentLibrary()));
-ipcMain.handle(
-  'state:save',
-  wrap(async ({ state, unliked }) => {
-    libraryState = state;
-    store.save(state);
-    audioCache.syncFavorites(state.favorites, state.quality, state.deleteOnUnlike === true ? unliked : null);
-    return true;
-  })
-);
+handleMain('app:updates', ({ manual }) => {
+  if (!manual && !app.isPackaged) return null;
+  releases ||= new ReleaseChecker(app.getPath('userData'), app.getVersion());
+  return releases.check(manual === true);
+});
 
 ipcMain.handle('win:minimize', () => win && win.minimize());
 ipcMain.handle('win:begin-gesture', (event, params = {}) => {
@@ -468,14 +470,19 @@ if (!gotLock) {
   app.whenReady().then(() => {
     const userData = app.getPath('userData');
     store.init(userData);
+    localMusic = new LocalLibrary(userData);
     audioCache = new AudioCache(path.join(userData, 'audio-cache'), api.trackUrl, (url, options) => net.fetch(url, options));
+    const currentLibrary = registerLibrary({ handle: handleMain, getWindow: () => win,
+      dialog, store, audioCache, localMusic });
     serveRenderer();
     createWindow();
     const mainWindow = win;
     mainWindow.once('ready-to-show', () => {
       setImmediate(() => {
         if (mainWindow.isDestroyed() || quitPending) return;
-        const saved = currentLibrary();
+        let saved;
+        try { saved = currentLibrary(); }
+        catch (err) { console.warn('[store]', err.message); return; }
         audioCache.syncFavorites(saved.favorites, saved.quality);
         audioCache.organize(saved).catch(err => console.warn('整理本地音频失败', err.message));
       });

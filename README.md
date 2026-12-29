@@ -9,22 +9,37 @@ GD Music 是一款音乐播放器，提供 **Windows 桌面端（Electron + Vue 
 
 ## 下载安装
 
-**[GD Music v1.0.0 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.0.0)** · [SHA-256 校验文件](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/SHA256SUMS.txt)
+**[GD Music v1.1.0 发布页](https://github.com/kkkaqi/GD-Music/releases/tag/v1.1.0)** · [SHA-256 校验文件](https://github.com/kkkaqi/GD-Music/releases/download/v1.1.0/SHA256SUMS.txt)
 
-Windows 和 Android 从本次发布起统一使用 v1.0.0。旧版的 Git 标签保留，旧安装包已下架。
+Windows 和 Android 本次统一发布 v1.1.0。请按设备选择安装包，校验文件列出了三个安装包的 SHA-256 值。
 
 ### Windows x64
 
-- [安装版 Setup.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/GD-Music-1.0.0-Windows-x64-Setup.exe) 适合日常使用。请先从系统托盘退出旧版，再运行安装包。
-- [免安装版 Portable.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/GD-Music-1.0.0-Windows-x64-Portable.exe) 下载后双击运行。
+- [安装版 Setup.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.1.0/GD-Music-1.1.0-Windows-x64-Setup.exe) 适合日常使用。请先从系统托盘退出旧版，再运行安装包。
+- [免安装版 Portable.exe](https://github.com/kkkaqi/GD-Music/releases/download/v1.1.0/GD-Music-1.1.0-Windows-x64-Portable.exe) 下载后双击运行。
 
-两个版本均自带运行环境，无需安装 Node.js。升级前如需备份，请退出应用并复制 `%APPDATA%\GD Music`，其中包含收藏、播放记录和离线音频。
+两个版本均自带运行环境，无需安装 Node.js。升级前如需备份，请退出应用并复制 `%APPDATA%\GD Music`。如果更改过存储目录，还需单独保留该目录和导入的本地原文件。
 
 ### Android
 
-[下载 Android v1.0.0 正式版 APK](https://github.com/kkkaqi/GD-Music/releases/download/v1.0.0/GD-Music-Android-1.0.0.apk)，支持 Android 8.0 及更新版本。
+[下载 Android v1.1.0 正式版 APK](https://github.com/kkkaqi/GD-Music/releases/download/v1.1.0/GD-Music-Android-1.1.0.apk)，支持 Android 8.0 及更新版本。
 
-> **旧版用户请先保留原应用。** 本次更换了 Android 签名，无法直接覆盖旧签名版本。卸载会清除应用内的收藏和离线音频。请先确认数据已有可恢复的备份，再决定是否更换。详见 [Android 签名说明](android/README.md)。
+> **Android 升级提示**　本版沿用 v1.0.0 正式签名，可从该正式版直接覆盖升级。更早的旧签名版和调试版无法直接覆盖安装，卸载会清除应用内的收藏和离线音频。请先保留原应用并备份数据。详见 [Android 签名说明](android/README.md)。
+
+## v1.1.0 新增功能
+
+Windows 从左侧进入「设置」，Android 从「我的」右上角进入「设置」。
+
+| 功能 | 使用方式 |
+| --- | --- |
+| 音源管理 | 分开查看最近的搜索和播放状态。自动换源优先考虑近期成功、响应较快的平台，也可以手动排序。 |
+| 播放与音效 | 支持定时暂停、五段均衡器、下一首预加载和 0 至 10 秒淡入淡出。预加载效果取决于网络和媒体格式。 |
+| 本地音乐 | 选择文件夹递归扫描，按「歌名 - 歌手」解析文件名。移除导入记录时保留原文件。可为今后保存的音频另选目录。 |
+| 资料管理 | 自动保留最近 16 份本机备份，可手动恢复。重复检测只列出候选曲目。 |
+| 跨端同步 | 一端创建 JSON 文件，另一端选择文件合并并回写。仅同步在线收藏、歌单和曲目信息。详见[操作步骤](docs/USER_GUIDE.md#跨端歌单同步)。 |
+| 版本更新 | 启动后自动检查 GitHub 正式版，每天最多查询一次。可以关闭自动检查或手动查询，安装由用户决定。 |
+
+播放时先获取音频地址，再加载歌词和封面。自动换源保留原收藏标识，整轮无法播放时停止自动跳歌。Windows 使用已验证的本地音频状态，Android 在后台检查收藏和保存任务。读取资料异常时优先保留原文件并尝试从有效备份恢复。
 
 ## Windows 和 Android v1.0.0
 
@@ -60,7 +75,7 @@ Windows 和 Android 从本次发布起统一使用 v1.0.0。旧版的 Git 标签
 - **桌面歌词**：底部「词」按钮开关独立悬浮窗，当前句及其翻译使用所选高亮颜色（默认绿色），未播放的下一句及其翻译使用灰色；所有文字保持不透明，并使用清晰描边。支持播放控制、收藏、拖动、字体/颜色/背景透明度设置。窗口始终置顶，不跟随主窗口最小化；Windows 任务栏和 Alt+Tab 只显示主窗口。未打开设置时，鼠标移出歌词区域只显示歌词；移入后，未锁定显示面板和工具栏，锁定时只显示透明底小锁，歌词区域保持鼠标穿透。已打开的设置不会因移出窗口而关闭，原生调色板可在窗口外正常使用；再次点击设置、点击窗口内设置区域以外的位置或按 Esc 可关闭。锁定/解锁共用同一位置的按钮，也可在主窗口再次点击「词」解锁。位置与样式保存在本地。
 - **歌词区域自适应**：桌面歌词设置中的「字体大小」提供 12、16、20、24、28、32、36、40px 预设，点击选择并自动保存；主设置面板固定在右侧，字号子菜单从左侧展开，展开或收起不会左右移动主面板；原文和翻译同步缩放，宽度随字号调整，高度根据实际文字及换行自动伸缩，并保持在屏幕可用范围内。
 - **我的音乐**：我喜欢的音乐、最近播放（本地持久化）
-- **收藏自动下载**：按当前音质下载支持下载的全部收藏，重启自动补下载；播放优先读取本地完整文件，支持离线播放和进度拖动。「我喜欢的音乐」显示下载进度、失败重试与音频文件夹入口。打开音频文件夹可查看 `audio-cache/音乐` 下的歌曲。文件按「歌名 - 歌手」命名，多位歌手用顿号分隔，同名文件自动追加序号。首次启动新版后，后台会把旧版哈希文件改名移到音乐目录，根目录保留 JSON 索引。已整理的硬链接仅在确认指向同一文件后才移除旧路径。街声、Audius 和 Embeat 的收藏仅保存曲目信息。
+- **收藏自动下载**：按当前音质下载支持下载的全部收藏，重启自动补下载；播放优先读取本地完整文件，支持离线播放和进度拖动。「我喜欢的音乐」显示下载进度、失败重试与音频文件夹入口。默认目录为 `audio-cache/音乐` 。文件按「歌名 - 歌手」命名，多位歌手用顿号分隔，同名文件自动追加序号。首次启动新版后，后台会把旧版哈希文件改名移到音乐目录，根目录保留 JSON 索引。已整理的硬链接仅在确认指向同一文件后才移除旧路径。街声、Audius 和 Embeat 的收藏仅保存曲目信息。
 - **取消喜欢时自动删除本地音频**默认关闭，可在「我喜欢的音乐」中开启。开启后再取消喜欢，会停止该曲目的下载并删除应用内各音质的缓存。手动另存的副本和之前取消喜欢时保留的文件不受影响。
 - **歌单**：新建 / 重命名 / 删除 / 添加歌曲 / 导出为 txt
 - **播放队列**：查看、跳播、移出、清空
@@ -126,7 +141,14 @@ electron-music/
 │  │  ├─ direct-music.js    # 直连音源
 │  │  ├─ audio-cache.js     # 本地音频索引、收藏下载和重试
 │  │  ├─ audio-files.js     # 音频命名、迁移和清理
+│  │  ├─ music-folders.js   # 本机目录注册与旧路径查询
+│  │  ├─ local-library.js   # 本地文件扫描与索引
+│  │  ├─ library-ipc.js     # 主窗口的曲库操作
+│  │  ├─ library-sync.js    # 跨端文件校验、合并与重复检测
+│  │  ├─ snapshots.js       # 备份轮换与原子写入
+│  │  ├─ releases.js        # 发布版本检查
 │  │  └─ store.js           # 原子写入的 JSON 状态存储
+│  ├─ shared/               # 音质、音源和桌面端默认配置
 │  └─ renderer/
 │     ├─ index.html
 │     ├─ dist/              # 构建产物
@@ -134,6 +156,9 @@ electron-music/
 │        ├─ App.vue         # 布局 + 快捷键
 │        ├─ store.js        # 全局状态、导航、搜索、歌单
 │        ├─ player.js       # 音频、队列、歌词同步
+│        ├─ transitions.js  # 预加载与淡入淡出
+│        ├─ sound.js        # Web Audio 均衡器
+│        ├─ source-health.js # 搜索与播放状态、候选排序
 │        ├─ api.js          # IPC 封装
 │        ├─ lrc.js          # LRC 解析
 │        ├─ icons.js        # 内联 SVG 图标

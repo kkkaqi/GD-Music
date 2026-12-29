@@ -99,13 +99,13 @@ function rowMenu(e, track) {
       action: () => toggleLike(track),
     },
     { label: '添加到歌单', icon: 'folder', action: () => playlistSubmenu(x, y, track) },
-    ...(track.access || SOURCES.find(s => s.value === track.source)?.download === false ? [] :
+    ...(track.source === 'local' || track.access || SOURCES.find(s => s.value === track.source)?.download === false ? [] :
       [{ label: '下载', icon: 'download', action: () => download(track) }]),
   ];
   if (props.removable) {
     items.push({ separator: true });
     items.push({
-      label: '从当前歌单移除',
+      label: ui.collection?.type === 'local' ? '从本地音乐移除（保留文件）' : '从当前歌单移除',
       icon: 'trash',
       danger: true,
       action: () => {

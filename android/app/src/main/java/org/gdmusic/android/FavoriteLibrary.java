@@ -26,14 +26,13 @@ import org.json.JSONObject;
 final class FavoriteLibrary {
     static final String WORK_TAG = "favorite-audio";
     static final String SONG_TAG = "favorite:";
-    record Entry(MusicApi.Track track, Quality quality, long added) {}
+    record Entry(MusicApi.Track track, Quality quality, long added, String album) {}
 
     static String key(MusicSource source, String id) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest((source.id + ":" + id).getBytes(StandardCharsets.UTF_8));
-            return android.util.Base64.encodeToString(digest,
-                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
         } catch (NoSuchAlgorithmException error) {
             throw new AssertionError(error);
         }
@@ -41,8 +40,8 @@ final class FavoriteLibrary {
 
     static List<Entry> list(Context context) {
         List<Entry> entries = new ArrayList<>();
-        for (String key : prefs(context).getAll().keySet()) {
-            Entry entry = get(context, key);
+        for (Object value : prefs(context).getAll().values()) {
+            Entry entry = value instanceof String text ? decode(text) : null;
             if (entry != null) entries.add(entry);
         }
         entries.sort(Comparator.comparingLong(Entry::added).reversed());
@@ -50,7 +49,10 @@ final class FavoriteLibrary {
     }
 
     static Entry get(Context context, String key) {
-        String data = prefs(context).getString(key, null);
+        return decode(MusicSettings.text(prefs(context), key, null));
+    }
+
+    static Entry decode(String data) {
         if (data == null) return null;
         try {
             JSONObject json = new JSONObject(data);
@@ -60,14 +62,14 @@ final class FavoriteLibrary {
             var track = new MusicApi.Track(source, id, json.getString("playbackId"), json.optString("lyricId", id),
                     json.getString("title"), json.optString("artist"), json.optString("coverId"),
                     json.optString("access"), json.optString("catalog"));
-            return new Entry(track, Quality.fromCode(json.getString("quality")), json.getLong("added"));
+            return new Entry(track, Quality.fromCode(json.getString("quality")), json.getLong("added"),
+                    json.optString("album", ""));
         } catch (JSONException error) {
             return null;
         }
     }
 
-    static void add(Context context, MusicApi.Track track, Quality quality) {
-        String key = key(track.source(), track.id());
+    static String encode(MusicApi.Track track, Quality quality, long added, String album) {
         try {
             JSONObject json = new JSONObject()
                     .put("source", track.source().id)
@@ -76,21 +78,28 @@ final class FavoriteLibrary {
                     .put("lyricId", track.lyricId())
                     .put("title", track.title())
                     .put("artist", track.artist())
+                    .put("album", album)
                     .put("coverId", track.coverId())
                     .put("access", track.access())
                     .put("catalog", track.catalog())
                     .put("quality", quality.code)
-                    .put("added", System.currentTimeMillis());
-            prefs(context).edit().putString(key, json.toString()).apply();
+                    .put("added", added);
+            return json.toString();
         } catch (JSONException error) {
             throw new IllegalStateException(error);
         }
+    }
+
+    static void add(Context context, MusicApi.Track track, Quality quality) {
+        String key = key(track.source(), track.id());
+        prefs(context).edit().putString(key, encode(track, quality, System.currentTimeMillis(), "")).apply();
         enqueue(context, track, quality);
     }
 
     static boolean remove(Context context, MusicApi.Track track, boolean deleteAudio) {
         String key = key(track.source(), track.id());
         prefs(context).edit().remove(key).apply();
+        if (track.source() == MusicSource.LOCAL) return true;
         WorkManager.getInstance(context).cancelUniqueWork(SONG_TAG + key);
         return !deleteAudio || AudioFiles.remove(context, key);
     }
@@ -105,7 +114,8 @@ final class FavoriteLibrary {
 
     private static void enqueue(Context context, MusicApi.Track track, Quality quality, ExistingWorkPolicy policy) {
         String key = key(track.source(), track.id());
-        if (track.restricted() || track.source().streamOnly() || localFile(context, key, quality).length() > 0) return;
+        if (track.restricted() || track.source().streamOnly() || StoredAudio.recorded(context, key, quality)
+                || localFile(context, key, quality).length() > 0) return;
         var constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED);
         if (Build.VERSION.SDK_INT >= 28) {
             var network = new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
@@ -122,18 +132,13 @@ final class FavoriteLibrary {
         return AudioFiles.lookup(context, key, quality);
     }
 
-    static File anyLocalFile(Context context, String key, Quality quality) {
-        File exact = localFile(context, key, quality);
-        if (exact.length() > 0) return exact;
+    static android.net.Uri otherLocalFile(Context context, String key, Quality quality) {
         Entry entry = get(context, key);
-        if (entry != null) {
-            File saved = localFile(context, key, entry.quality());
-            if (saved.length() > 0) return saved;
-        }
+        if (entry != null && entry.quality() != quality) return StoredAudio.find(context, key, entry.quality());
         return null;
     }
 
-    private static SharedPreferences prefs(Context context) {
+    static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("liked", Context.MODE_PRIVATE);
     }
 }

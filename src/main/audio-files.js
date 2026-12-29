@@ -68,10 +68,11 @@ function isAudioName(name, ext) {
 }
 
 // 只按本应用的索引删除，绝不按歌名匹配。旧缓存可能同时有哈希文件和可读文件名。
-function removeAudio(dir, musicDir, key, track) {
+function removeAudio(dir, musicDir, key, track, folderFor) {
   const index = path.join(dir, key + '.json');
   if (!fs.existsSync(index)) return;
   const meta = JSON.parse(fs.readFileSync(index, 'utf8'));
+  if (meta.folderId) musicDir = folderFor(meta.folderId);
   if ((meta.source || 'netease') !== (track.source || 'netease') || String(meta.id) !== String(track.id)
       || !AUDIO_EXTENSIONS.has(meta.ext) || !(meta.size > 0)) throw Error('音频索引不匹配');
   const files = [path.join(dir, key + '.' + meta.ext)];

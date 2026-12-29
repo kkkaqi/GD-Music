@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "quality": "320",
+  "volume": 0.75,
+  "mode": "order",
+  "source": "netease",
+  "sourceOrder": [],
+  "favorites": [],
+  "deleteOnUnlike": false,
+  "recent": [],
+  "playlists": [],
+  "queue": [],
+  "queueIndex": 0,
+  "lastTrack": null,
+  "lastTime": 0,
+  "showTranslation": true,
+  "autoUpdate": true,
+  "equalizer": [0, 0, 0, 0, 0],
+  "gapless": false,
+  "fadeSeconds": 0
+}

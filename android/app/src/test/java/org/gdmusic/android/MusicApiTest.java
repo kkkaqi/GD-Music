@@ -142,6 +142,24 @@ public class MusicApiTest {
     }
 
     @Test
+    public void metadataLeavesRoomForTheNextPlayback() throws Exception {
+        long[] now = {0};
+        java.util.List<String> sent = new java.util.ArrayList<>();
+        MusicApi api = new MusicApi(() -> now[0], (ctx, query, value, usePublic) -> {
+            sent.add(query);
+            return new WebsiteApi.Response(200, "{\"url\":\"https://example.org/test\"}");
+        });
+        var track = new MusicApi.Track(MusicSource.NETEASE, "t", "url", "ly", "name", "artist", "cover");
+        for (int i = 0; i < 4; i++) api.playbackUrl(null, MusicSource.NETEASE, "x", "t" + i, Quality.STANDARD);
+        org.junit.Assert.assertThrows(IOException.class, () -> api.coverUrl(null, track));
+        org.junit.Assert.assertThrows(IOException.class, () -> api.lyrics(null, track));
+        api.playbackUrl(null, MusicSource.NETEASE, "x", "next", Quality.STANDARD);
+        org.junit.Assert.assertEquals(5, sent.size());
+        now[0] += 10001;
+        org.junit.Assert.assertNotNull(api.coverUrl(null, track));
+    }
+
+    @Test
     public void publicLimitsUseRollingWindowsAndCacheHitsSpendNoQuota() throws Exception {
         long[] now = {0};
         MusicApi api = new MusicApi(() -> now[0], (ctx, query, value, publicApi) ->

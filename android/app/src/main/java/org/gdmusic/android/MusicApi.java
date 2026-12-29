@@ -39,23 +39,22 @@ final class MusicApi {
         NoAudio() { super("这首歌暂时没有可用的播放地址"); }
     }
 
-    private static final class Site {
-        static final WebsiteApi CLIENT = new WebsiteApi();
-    }
     interface Transport {
         WebsiteApi.Response request(Context context, String query, String value, boolean usePublic) throws IOException;
     }
     private final LongSupplier clock;
+    final SourceHealth health;
     private final Transport transport;
 
     private MusicApi() {
         this(android.os.SystemClock::elapsedRealtime, (context, query, value, usePublic) -> usePublic
                 ? get(API + "?" + query, java.util.Collections.emptyMap())
-                : Site.CLIENT.request(context, query, value));
+                : ((MusicApplication) context.getApplicationContext()).website().request(context, query, value));
     }
 
     MusicApi(LongSupplier clock, Transport transport) {
         this.clock = clock;
+        this.health = new SourceHealth(clock);
         this.transport = transport;
     }
     private final Map<String, Cached> cache = new LinkedHashMap<>();
@@ -87,7 +86,7 @@ final class MusicApi {
         if (Thread.currentThread().isInterrupted()) throw new IOException("搜索已取消");
         // 只为界面查询其他平台，保留其真实音源和 ID，不改变自动匹配的候选范围。
         List<Track> restricted = java.util.Collections.emptyList();
-        for (MusicSource other : source.searchBackups()) {
+        for (MusicSource other : health.rank(source.searchBackups(), false)) {
             if (other == source) continue;
             if (Thread.currentThread().isInterrupted()) throw new IOException("搜索已取消");
             try {
@@ -105,6 +104,18 @@ final class MusicApi {
     }
 
     private List<Track> search(Context context, MusicSource source, String name, int count) throws IOException {
+        long start = clock.getAsLong();
+        try {
+            var tracks = sourceSearch(context, source, name, count);
+            if (!tracks.isEmpty()) health.success(source, false, clock.getAsLong() - start);
+            return tracks;
+        } catch (IOException error) {
+            health.failure(source, false, error);
+            throw error;
+        }
+    }
+
+    private List<Track> sourceSearch(Context context, MusicSource source, String name, int count) throws IOException {
         if (source.direct()) return DirectMusic.search(source, name, count);
         String query = "types=search&source=" + source.id + "&count=" + count + "&pages=1&name=" + encode(name);
         try {
@@ -140,10 +151,17 @@ final class MusicApi {
     }
 
     String playbackUrl(Context context, MusicSource source, String playbackId, String trackId, Quality quality) throws IOException {
-        if (source.publicApi() && trackId != null && !trackId.isEmpty()) {
-            return audioUrl(context, source, trackId, playbackId, quality, true);
+        long start = clock.getAsLong();
+        try {
+            String url = source.publicApi() && trackId != null && !trackId.isEmpty()
+                    ? audioUrl(context, source, trackId, playbackId, quality, true)
+                    : audioUrl(context, source, playbackId, trackId, quality, source.publicApi());
+            health.success(source, true, clock.getAsLong() - start);
+            return url;
+        } catch (IOException error) {
+            health.failure(source, true, error);
+            throw error;
         }
-        return audioUrl(context, source, playbackId, trackId, quality, source.publicApi());
     }
 
     private String audioUrl(Context context, MusicSource source, String id, String originalId,
@@ -260,12 +278,39 @@ final class MusicApi {
         return request(context, query, value, ttl, source.publicApi());
     }
 
-    private static boolean withinPublicLimit(ArrayDeque<Long> times, long now) {
+    private static long publicWait(ArrayDeque<Long> times, long now, boolean metadata) {
         while (!times.isEmpty() && times.peekFirst() <= now - 60_000L) times.removeFirst();
-        if (times.size() >= 10) return false;
-        int recent = 0;
-        for (long stamp : times) if (stamp > now - 10_000L && ++recent >= 5) return false;
-        return true;
+        // 给快速切歌保留最后一个公共 API 名额，缓存命中不计入限额。
+        int shortLimit = metadata ? 4 : 5;
+        int minuteLimit = metadata ? 9 : 10;
+        long wait = 0;
+        int count = times.size();
+        for (long stamp : times) {
+            if (count == shortLimit) wait = Math.max(wait, stamp + 10_000L - now);
+            if (count == minuteLimit) wait = Math.max(wait, stamp + 60_000L - now);
+            count--;
+        }
+        return wait;
+    }
+
+    private static final class MetadataWait extends IOException {
+        final long delay;
+        MetadataWait(long delay) { super("等待歌词或封面额度"); this.delay = delay; }
+    }
+
+    interface Metadata<T> { T load() throws IOException; }
+
+    // 只在歌词/封面的独立工作线程等待一次。切歌会取消任务，等待期间不持有 API 锁。
+    static <T> T loadMetadata(Metadata<T> job) throws IOException {
+        try { return job.load(); }
+        catch (MetadataWait wait) {
+            try { Thread.sleep(wait.delay); }
+            catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+                throw new java.io.InterruptedIOException("已切换歌曲");
+            }
+            return job.load();
+        }
     }
 
     private String request(Context context, String query, String value, long ttl, boolean usePublic) throws IOException {
@@ -275,8 +320,14 @@ final class MusicApi {
             Cached hit = cache.get(key);
             if (hit != null && hit.expiresAt() > now) return hit.body();
             while (!requests.isEmpty() && requests.peekFirst() <= now - RATE_WINDOW) requests.removeFirst();
-            if (now < blockedUntil || requests.size() >= 48 || (usePublic && !withinPublicLimit(publicRequests, now))) {
-                throw new IOException("音源请求过于频繁，请稍后重试");
+            if (now < blockedUntil || requests.size() >= 48) {
+                throw new SourceHealth.HttpFailure(429, "音源请求过于频繁，请稍后重试", Math.max(10000, blockedUntil - now));
+            }
+            if (usePublic) {
+                boolean metadata = query.startsWith("types=lyric&") || query.startsWith("types=pic&");
+                long wait = publicWait(publicRequests, now, metadata);
+                if (wait > 0 && metadata) throw new MetadataWait(wait);
+                if (wait > 0) throw new SourceHealth.HttpFailure(429, "音源请求过于频繁，请稍后重试", wait);
             }
             requests.addLast(now);
             if (usePublic) publicRequests.addLast(now);
@@ -296,11 +347,11 @@ final class MusicApi {
             synchronized (this) {
                 blockedUntil = clock.getAsLong() + RATE_WINDOW;
             }
-            throw new IOException("音源暂时限流，请稍后重试");
+            throw new SourceHealth.HttpFailure(429, "音源暂时限流，请稍后重试", RATE_WINDOW);
         }
-        if (status == 503) throw new IOException("GD 服务器繁忙（503），请稍后重试");
-        if (status == 521) throw new IOException("GD 服务器过载（521），请稍后重试");
-        if (status != 200) throw new IOException("音源暂不可用（" + status + "）");
+        if (status == 503) throw new SourceHealth.HttpFailure(status, "GD 服务器繁忙（503），请稍后重试", 30000);
+        if (status == 521) throw new SourceHealth.HttpFailure(status, "GD 服务器过载（521），请稍后重试", 30000);
+        if (status != 200) throw new SourceHealth.HttpFailure(status, "音源暂不可用（" + status + "）", status == 403 ? 30000 : 0);
         synchronized (this) {
             if (cache.size() >= 100) cache.remove(cache.keySet().iterator().next());
             cache.put(key, new Cached(body, clock.getAsLong() + ttl));

@@ -12,6 +12,7 @@ class RequestGate {
     this.now = now;
     this.sleep = sleep;
     this.stamps = [];
+    this.waiters = [];
     this.cooldownUntil = 0;
     this.file = null;
   }
@@ -45,17 +46,24 @@ class RequestGate {
     return Math.max(0, waitFor(5, 10000), waitFor(10, 60000), waitFor(max, WINDOW_MS),
       gapWait, this.cooldownUntil - now);
   }
-  async acquire({ background = false, onWait = () => {} } = {}) {
-    for (;;) {
-      const wait = this.waitMs(background);
-      if (!wait) {
-        this.stamps.push(this.now());
-        this.save();
-        onWait(0);
-        return;
+  async acquire({ background = false, priority = 1, onWait = () => {} } = {}) {
+    const ticket = { priority: background ? 5 : priority };
+    this.waiters.push(ticket);
+    this.waiters.sort((a, b) => a.priority - b.priority);
+    try {
+      for (;;) {
+        const wait = this.waitMs(background);
+        if (!wait && this.waiters[0] === ticket) {
+          onWait(0);
+          this.stamps.push(this.now());
+          this.save();
+          return;
+        }
+        onWait(wait);
+        await this.sleep(Math.min(wait || 80, 1000));
       }
-      onWait(wait);
-      await this.sleep(Math.min(wait, 1000));
+    } finally {
+      this.waiters.splice(this.waiters.indexOf(ticket), 1);
     }
   }
   defer(ms) {

@@ -26,7 +26,7 @@ final class ArtworkLoader implements AutoCloseable {
             Bitmap art = cache.get(key);
             if (art == null) {
                 try {
-                    var url = MusicApi.INSTANCE.coverUrl(context, track);
+                    var url = MusicApi.loadMetadata(() -> MusicApi.INSTANCE.coverUrl(context, track));
                     if (url != null) art = download(url.toURL().openConnection());
                     if (art != null) cache.put(key, art);
                 } catch (IOException ignored) {

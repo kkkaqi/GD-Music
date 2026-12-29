@@ -2,11 +2,15 @@
 import { reactive } from 'vue';
 import { Api } from './api';
 import { mergeLrc } from './lrc';
+import { sourceHealth, streamInfo } from './source-health';
 import { toast } from './ui';
-import { S, currentTrack, keyOf, persist, pushRecent, toggleLike, QUALITIES, SOURCES, coverUrl } from './store';
+import { S, currentTrack, queueTrack, setPlaybackTrack, keyOf, persist, pushRecent, toggleLike, QUALITIES, SOURCES, coverUrl } from './store';
 
-export const audio = new Audio();
-audio.preload = 'auto';
+import { connectTone, routed, normalizeBands, fadeSeconds } from './sound';
+import { createElement, disposeElement, configureStream, cancelPreload, prepareNext, consumePreload,
+  startFade, stopFade, updateGain } from './transitions';
+
+export let audio = createElement();
 
 export const player = reactive({
   playing: false,
@@ -17,7 +21,51 @@ export const player = reactive({
   active: -1,
   cover: '',
   lyricLoading: false,
+  streamLabel: '',
+  sleepUntil: 0,
+  toneBypassed: false,
 });
+
+let sleepTimer;
+export function setSleepTimer(minutes) {
+  clearTimeout(sleepTimer);
+  player.sleepUntil = 0;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 720) return;
+  player.sleepUntil = Date.now() + minutes * 60_000;
+  sleepTimer = setTimeout(() => {
+    player.sleepUntil = 0;
+    clearTimeout(skipTimer);
+    cancelPreload();
+    if (playback) playback.autoPlay = false;
+    audio.pause();
+    player.playing = false;
+    toast('定时已到，播放已暂停', 'info');
+  }, minutes * 60_000);
+}
+
+export function setEqualizer(values) {
+  S.equalizer = normalizeBands(values);
+  cancelPreload();
+  player.toneBypassed = !!audio.src && !connectTone(audio, S.equalizer);
+  persist();
+}
+
+export function setTransition(gapless, seconds) {
+  S.gapless = gapless === true;
+  S.fadeSeconds = fadeSeconds(seconds);
+  if (!S.gapless) cancelPreload();
+  startFade(audio);
+  persist();
+}
+
+function replaceElement(next) {
+  const previous = audio;
+  stopFade();
+  audio = next;
+  audio.muted = previous.muted;
+  bindEvents(next);
+  disposeElement(previous);
+}
 
 let playToken = 0;
 let lyricToken = 0;
@@ -32,7 +80,12 @@ function stopHls() {
 }
 
 function cancelPendingPlayback() {
+  cancelPreload();
+  stopFade();
+  player.toneBypassed = false;
   ++playToken;
+  setPlaybackTrack(null);
+  player.streamLabel = '';
   stopHls();
   ++lyricToken;
   clearTimeout(skipTimer);
@@ -41,11 +94,20 @@ function cancelPendingPlayback() {
   playback = null;
 }
 
-function scheduleErrorSkip(token, delay) {
+function scheduleErrorSkip(context, delay) {
   clearTimeout(skipTimer);
+  const { token, failedTracks, original } = context;
+  failedTracks.add(keyOf(original));
+  const available = () => S.queue.map((_, i) => (S.queueIndex + i + 1) % S.queue.length)
+    .filter(i => !failedTracks.has(keyOf(S.queue[i])));
+  if (!available().length) return;
   skipTimer = setTimeout(() => {
     skipTimer = null;
-    if (token === playToken) next(false);
+    if (token !== playToken || !context.autoPlay) return;
+    const candidates = available();
+    if (!candidates.length) return;
+    S.queueIndex = candidates[S.mode === 'shuffle' ? Math.floor(Math.random() * candidates.length) : 0];
+    loadAndPlay(true, { failedTracks });
   }, delay);
 }
 
@@ -75,11 +137,15 @@ function restorePosition() {
   pendingSeek = null;
 }
 
-async function useSource(url, token, autoPlay, position) {
+async function useSource(url, token, autoPlay, position, prepared, bypassTone = false) {
   if (token !== playToken) return;
   stopHls();
   if (playback) playback.mediaFailed = false;
   pendingSeek = { token, position };
+  if (prepared) {
+    replaceElement(prepared.element);
+    player.duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+  } else if (routed(audio) || audio.crossOrigin) replaceElement(createElement());
   if (playback?.track.source === 'streetvoice') {
     const { default: Hls } = await import('hls.js/dist/hls.light.mjs');
     if (token !== playToken) return;
@@ -92,15 +158,18 @@ async function useSource(url, token, autoPlay, position) {
     });
     stream.loadSource(url);
     stream.attachMedia(audio);
-  } else {
-    audio.src = url;
-    audio.load();
+  } else if (!prepared) {
+    configureStream(audio, url, bypassTone);
   }
   restorePosition();
-  if (autoPlay) {
+  updateGain(audio);
+  if (autoPlay && playback?.autoPlay) {
     try { await audio.play(); }
     catch (err) {
       if (token === playToken) {
+        if (audio.crossOrigin && !bypassTone && err.name !== 'AbortError' && err.name !== 'NotAllowedError') {
+          return useSource(url, token, autoPlay, position, null, true);
+        }
         if (err.name === 'NotAllowedError') {
           toast('播放被拦截，请再点一次播放');
           player.playing = false;
@@ -110,9 +179,11 @@ async function useSource(url, token, autoPlay, position) {
     }
   }
   if (token === playToken && playback?.mediaFailed) throw Error('音频加载失败');
+  if (token === playToken) player.toneBypassed = !connectTone(audio, S.equalizer);
 }
 
-export const isCurrent = (track) => !!track && keyOf(track) === keyOf(currentTrack.value);
+export const isCurrent = (track) => !!track && (keyOf(track) === keyOf(currentTrack.value)
+  || keyOf(track) === keyOf(queueTrack.value));
 
 /* ------------------------------ 内部 ------------------------------ */
 
@@ -144,6 +215,7 @@ async function loadLyrics(track, token) {
 /** 当前源拿不到播放地址时，用「歌名+歌手」去其他开放源找同曲目替补 */
 async function tryAltSources(context) {
   const { original, token } = context;
+  if (original.source === 'local') return false;
   const track = recordingForMatch(original);
   if (!track.artist?.[0]) return false;
   const query = `${track.name} ${track.artist[0] || ''}`.trim();
@@ -154,26 +226,20 @@ async function tryAltSources(context) {
     const rank = s => preferred.includes(s.value) ? preferred.indexOf(s.value) : preferred.length;
     alts.sort((a, b) => rank(a) - rank(b));
   }
-  for (const alt of alts) {
+  for (const id of sourceHealth.rank(alts.map(s => s.value), S.sourceOrder)) {
+    const alt = alts.find(s => s.value === id);
     if (context.triedSources.has(alt.value)) continue;
     context.triedSources.add(alt.value);
     try {
-      const list = await Api.search({ source: alt.value, name: query, count: 5 });
+      const list = await Api.search({ source: alt.value, name: query, count: 5, purpose: 'play' });
       if (token !== playToken) return false;
       const cand = (list || []).find((t) => t.source === alt.value && !t.access
         && sameRecording(track, recordingForMatch(t)));
       if (!cand) continue;
       await loadTrackSource(cand, context);
       if (token !== playToken) return false;
-      const idx = S.queueIndex;
-      if (idx >= 0) {
-        S.queue.splice(idx, 1, cand);
-        persist();
-      }
-      loadLyrics(cand, token);
-      coverUrl(cand).then((url) => {
-        if (token === playToken) applyCover(url);
-      });
+      setPlaybackTrack(cand);
+      loadMetadata(cand, token);
       toast(`已自动切换到「${alt.label}」源播放`, 'ok');
       return true;
     } catch {
@@ -186,15 +252,24 @@ async function tryAltSources(context) {
 async function loadTrackSource(track, context, refresh = false) {
   const { token } = context;
   if (refresh) context.refreshedSources.add(track.source);
-  const res = await Api.url({ source: track.source, id: track.id, url_id: track.url_id, br: S.quality, refresh,
-    ...(track.access ? { access: track.access } : {}) });
-  if (token !== playToken) return;
-  context.track = track;
+  const started = Date.now();
+  let res;
   try {
-    await useSource(res.url, token, context.autoPlay, context.position);
+    const prepared = context.prepared;
+    context.prepared = null;
+    res = prepared?.data || await Api.url({ source: track.source, id: track.id, url_id: track.url_id, br: S.quality, refresh,
+      ...(track.access ? { access: track.access } : {}) });
+    if (token !== playToken) return;
+    context.track = track;
+    context.cached = res.cached;
+    await useSource(res.url, token, context.autoPlay, context.position, prepared);
+    if (token !== playToken) return;
+    player.streamLabel = streamInfo(track, res);
+    if (!res.cached && !prepared && track.source !== 'local') sourceHealth.success(track.source, 'play', Date.now() - started);
   } catch (err) {
     if (token !== playToken) return;
-    if (context.mediaFailed && !context.refreshedSources.has(track.source)) {
+    if (track.source !== 'local' && !track.access && !res?.cached) sourceHealth.failure(track.source, 'play', err);
+    if (res && context.mediaFailed && !context.refreshedSources.has(track.source)) {
       return loadTrackSource(track, context, true);
     }
     throw err;
@@ -204,12 +279,13 @@ async function loadTrackSource(track, context, refresh = false) {
 function failPlayback(context, error, delay) {
   if (context.token !== playToken) return;
   context.failed = true;
+  player.streamLabel = '';
   stopHls();
   audio.removeAttribute('src');
   player.buffering = false;
   player.playing = false;
   toast(error?.message || '这首歌暂时无法播放', 'err');
-  if (context.autoPlay) scheduleErrorSkip(context.token, delay);
+  if (context.autoPlay) scheduleErrorSkip(context, delay);
 }
 
 async function recoverMedia(context) {
@@ -236,17 +312,27 @@ async function recoverMedia(context) {
   }
 }
 
-export async function loadAndPlay(autoPlay = true, { position = 0 } = {}) {
-  const track = currentTrack.value;
+function loadMetadata(track, token) {
+  if (track.source === 'local') return;
+  loadLyrics(track, token);
+  coverUrl(track).then(url => {
+    if (token === playToken && playback?.track === track) applyCover(url);
+  });
+}
+
+export async function loadAndPlay(autoPlay = true, { position = 0, failedTracks = new Set(), prepared = null } = {}) {
+  const track = queueTrack.value;
   if (!track) return;
   cancelPendingPlayback();
   const token = playToken;
-  const context = playback = { token, original: track, track, autoPlay, position,
+  const context = playback = { token, original: track, track, autoPlay, position, failedTracks, prepared,
     triedSources: new Set([track.source]), refreshedSources: new Set(), recovering: true,
     mediaFailed: false, failed: false };
-  audio.pause();
-  audio.removeAttribute('src');
-  audio.load();
+  if (!prepared) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  }
   player.position = position;
   S.lastTime = position;
   player.duration = 0;
@@ -254,15 +340,15 @@ export async function loadAndPlay(autoPlay = true, { position = 0 } = {}) {
   player.playing = context.autoPlay;
   pushRecent(track);
 
-  coverUrl(track).then((url) => {
-    if (token !== playToken) return;
-    applyCover(url);
-  });
-  loadLyrics(track, token);
+  player.cover = track.pic || '';
+  player.lines = [];
+  player.active = -1;
+  player.lyricLoading = false;
 
   try {
     await loadTrackSource(track, context);
     if (token !== playToken) return;
+    loadMetadata(track, token);
     player.buffering = false;
   } catch (err) {
     if (token !== playToken) return;
@@ -341,6 +427,7 @@ export function removeFromQueue(index) {
 
 export function next(auto = false) {
   if (!S.queue.length) return;
+  const prepared = consumePreload();
   if (auto && S.mode === 'single') {
     audio.currentTime = 0;
     audio.play().catch(() => {});
@@ -354,7 +441,7 @@ export function next(auto = false) {
     S.queueIndex = (S.queueIndex + 1) % S.queue.length;
   }
   persist();
-  loadAndPlay(true);
+  loadAndPlay(true, { prepared });
 }
 
 export function prev({ restartCurrent = true } = {}) {
@@ -410,7 +497,7 @@ export function nudge(seconds) {
 
 export function setVolume(v) {
   const vol = Math.min(Math.max(v, 0), 1);
-  audio.volume = vol;
+  updateGain(audio, vol);
   audio.muted = false;
   S.volume = vol;
   persist();
@@ -421,6 +508,7 @@ export function toggleMute() {
 }
 
 export function cycleMode() {
+  cancelPreload();
   S.mode = S.mode === 'order' ? 'single' : S.mode === 'single' ? 'shuffle' : 'order';
   persist();
   toast(S.mode === 'single' ? '单曲循环' : S.mode === 'shuffle' ? '随机播放' : '列表循环');
@@ -458,52 +546,62 @@ export function syncLyricIndex(time) {
 
 /* ------------------------------ 事件 ------------------------------ */
 
-audio.addEventListener('play', () => {
-  if (playback) playback.autoPlay = true;
-  player.playing = true;
-});
+function bindEvents(element) {
+  const on = (type, run) => element.addEventListener(type, () => {
+    if (element === audio) run();
+  });
+  on('play', () => {
+    startFade(audio);
+    if (playback) playback.autoPlay = true;
+    player.playing = true;
+  });
 
-audio.addEventListener('pause', () => {
-  player.playing = false;
-  persist();
-});
+  on('pause', () => {
+    stopFade();
+    player.playing = false;
+    persist();
+  });
 
-audio.addEventListener('playing', () => {
-  player.buffering = false;
-  player.playing = true;
-});
+  on('playing', () => {
+    player.buffering = false;
+    player.playing = true;
+  });
 
-audio.addEventListener('waiting', () => {
-  player.buffering = true;
-});
+  on('waiting', () => {
+    player.buffering = true;
+  });
 
-audio.addEventListener('canplay', () => {
-  player.buffering = false;
-});
+  on('canplay', () => {
+    player.buffering = false;
+  });
 
-audio.addEventListener('loadedmetadata', () => {
-  player.duration = audio.duration || 0;
-  restorePosition();
-});
+  on('loadedmetadata', () => {
+    player.duration = audio.duration || 0;
+    restorePosition();
+  });
 
-audio.addEventListener('durationchange', () => {
-  player.duration = audio.duration || 0;
-});
+  on('durationchange', () => {
+    player.duration = audio.duration || 0;
+  });
 
-audio.addEventListener('timeupdate', () => {
-  player.position = audio.currentTime || 0;
-  S.lastTime = player.position;
-  syncLyricIndex(player.position);
-});
+  on('timeupdate', () => {
+    if (S.fadeSeconds) startFade(audio);
+    if (S.gapless) prepareNext(audio);
+    player.position = audio.currentTime || 0;
+    S.lastTime = player.position;
+    syncLyricIndex(player.position);
+  });
 
-audio.addEventListener('ended', () => next(true));
+  on('ended', () => { if (playback?.autoPlay !== false) next(true); });
 
-audio.addEventListener('error', () => {
-  if (!audio.src || !playback || playback.failed) return;
-  const context = playback;
-  context.mediaFailed = true;
-  recoverMedia(context).catch(err => failPlayback(context, err, 900));
-});
+  on('error', () => {
+    if (!audio.src || !playback || playback.failed) return;
+    const context = playback;
+    context.mediaFailed = true;
+    recoverMedia(context).catch(err => failPlayback(context, err, 900));
+  });
+}
+bindEvents(audio);
 
 if (window.bridge && window.bridge.media) {
   window.bridge.media.onCommand((cmd) => {

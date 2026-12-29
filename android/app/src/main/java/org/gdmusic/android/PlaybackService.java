@@ -12,6 +12,9 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.session.MediaSession;
@@ -24,6 +27,7 @@ import java.util.Collections;
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
     private PlaybackRecovery recovery;
+    private PlaybackEffects effects;
 
     @Override
     public void onCreate() {
@@ -40,20 +44,21 @@ public final class PlaybackService extends MediaSessionService {
                 throw new IOException("歌曲信息不完整");
             }
             String originalId = track.getQueryParameter("id");
+            if (source == MusicSource.LOCAL) return spec.withUri(LocalDocuments.resolve(this, id));
             String key = FavoriteLibrary.key(source, originalId == null ? id : originalId);
             Quality quality = Quality.fromCode(track.getQueryParameter("br"));
-            var local = FavoriteLibrary.localFile(this, key, quality);
-            if (local.length() > 0) return spec.withUri(Uri.fromFile(local));
-            var downloaded = FavoriteLibrary.anyLocalFile(this, key, quality);
+            var local = StoredAudio.find(this, key, quality);
+            if (local != null) return spec.withUri(local);
+            var downloaded = FavoriteLibrary.otherLocalFile(this, key, quality);
             if (downloaded != null && "1".equals(track.getQueryParameter("local"))) {
-                return spec.withUri(Uri.fromFile(downloaded));
+                return spec.withUri(downloaded);
             }
             try {
                 if (track.getQueryParameter("access") != null) throw new MusicApi.NoAudio();
                 String url = MusicApi.INSTANCE.playbackUrl(this, source, id, originalId, quality);
                 return spec.withUri(Uri.parse(url));
             } catch (IOException error) {
-                if (downloaded != null) return spec.withUri(Uri.fromFile(downloaded));
+                if (downloaded != null) return spec.withUri(downloaded);
                 throw error;
             }
         });
@@ -64,7 +69,17 @@ public final class PlaybackService extends MediaSessionService {
                                 ? C.TIME_UNSET : super.getRetryDelayMsFor(info);
                     }
                 });
-        var player = new ExoPlayer.Builder(this)
+        var tone = new ToneProcessor();
+        var renderers = new DefaultRenderersFactory(this) {
+            @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context context,
+                    boolean floatOutput, boolean playbackParams) {
+                return new DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(floatOutput)
+                        .setEnableAudioTrackPlaybackParams(playbackParams)
+                        .setAudioProcessors(new AudioProcessor[]{tone}).build();
+            }
+        };
+        var player = new ExoPlayer.Builder(this, renderers)
                 .setMediaSourceFactory(media)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
@@ -72,6 +87,7 @@ public final class PlaybackService extends MediaSessionService {
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         recovery = new PlaybackRecovery(this, player);
+        effects = new PlaybackEffects(this, player, tone);
         Intent openApp = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         session = new MediaSession.Builder(this, player)
                 .setSessionActivity(PendingIntent.getActivity(this, 0, openApp, PendingIntent.FLAG_IMMUTABLE))
@@ -87,6 +103,7 @@ public final class PlaybackService extends MediaSessionService {
     public void onDestroy() {
         if (session != null) {
             recovery.close();
+            effects.close();
             session.getPlayer().release();
             session.release();
             session = null;

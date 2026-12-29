@@ -1,5 +1,21 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+
+test('设置中心保留导航位置，切回时不覆盖用户的搜索与收藏', () => {
+  const { a } = setup();
+  a.S.favorites = [track];
+  a.openCollection({ type: 'favorites' });
+  a.showSettings();
+  assert.equal(a.ui.section, 'general');
+  a.showSettings('sources');
+  a.goBack();
+  assert.equal(a.ui.section, 'general');
+  a.goBack();
+  assert.equal(a.ui.collection.type, 'favorites');
+  a.goForward();
+  assert.equal(a.ui.view, 'settings');
+  assert.equal(a.S.favorites.length, 1);
+});
 const { setup, deferred, ok, track } = require('./helpers/renderer.cjs');
 
 test('自动删除默认关闭，开启后逐次传递取消的歌曲，关闭后不补删', async () => {

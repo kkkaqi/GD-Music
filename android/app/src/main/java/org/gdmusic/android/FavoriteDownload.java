@@ -27,7 +27,7 @@ public final class FavoriteDownload extends Worker {
         FavoriteLibrary.Entry favorite = FavoriteLibrary.get(context, key);
         if (favorite == null || favorite.track().restricted() || favorite.track().source().streamOnly()) return Result.success();
         File target = FavoriteLibrary.localFile(context, key, favorite.quality());
-        if (target.length() > 0) return Result.success();
+        if (target.length() > 0 || StoredAudio.recorded(context, key, favorite.quality())) return Result.success();
         MusicApi.Track track = favorite.track();
         Quality quality = favorite.quality();
         try {
@@ -112,6 +112,7 @@ public final class FavoriteDownload extends Worker {
                     AudioFiles.organize(context, key, quality, entry.track());
                 }
             }
+            StoredAudio.place(context, key, quality);
         } finally {
             Files.deleteIfExists(temporary.toPath());
         }

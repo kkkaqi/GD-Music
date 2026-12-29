@@ -68,7 +68,7 @@ async function pump() {
       const tracks = await searchCurated(kw, source);
       for (const track of tracks.filter(t => t.pic || t.pic_id).slice(0, 3)) {
         if (disposed || version !== generation) break;
-        const url = await coverUrl(track);
+        const url = await coverUrl(track, '500', 'recommend');
         if (url && await imageLoads(url)) {
           if (!disposed && version === generation) {
             covers[kw] = url;

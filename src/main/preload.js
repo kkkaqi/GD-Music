@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('bridge', {
     },
   },
   audio: {
+    directory: reset => invoke('audio:directory', { reset }),
     status: () => invoke('audio:status'),
     retry: () => invoke('audio:retry'),
     folder: () => invoke('audio:folder'),
@@ -47,6 +48,18 @@ contextBridge.exposeInMainWorld('bridge', {
       return (await result) ?? invoke('state:load');
     },
     save: (state, unliked) => invoke('state:save', { state, unliked }),
+    backups: () => invoke('state:backups'),
+    backup: () => invoke('state:backup'),
+    restore: id => invoke('state:restore', { id }),
+  },
+  library: {
+    local: () => invoke('local:list'),
+    scan: () => invoke('local:scan'),
+    forget: id => invoke('local:forget', { id }),
+    export: () => invoke('library:export'),
+    preview: () => invoke('library:preview'),
+    sync: payload => invoke('library:sync', payload),
+    duplicates: () => invoke('library:duplicates'),
   },
   win: {
     beginGesture: params => invoke('win:begin-gesture', params),
@@ -77,6 +90,7 @@ contextBridge.exposeInMainWorld('bridge', {
       return () => ipcRenderer.removeListener('app:before-quit', handler);
     },
     info: () => invoke('app:info'),
+    updates: manual => invoke('app:updates', { manual }),
     openExternal: (url) => invoke('shell:open', { url }),
     showUserData: () => invoke('shell:show-userdata'),
   },

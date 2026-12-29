@@ -1649,6 +1649,14 @@ body:not(.playing) .trow.current .c-idx .num {
   white-space: nowrap;
 }
 
+.pl-stream {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--accent-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .pl-artist {
   font-size: 11.5px;
   color: var(--txt-3);

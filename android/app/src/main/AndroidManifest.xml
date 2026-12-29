@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
+        android:name=".MusicApplication"
         android:label="GD Music"
         android:icon="@drawable/launcher_icon"
         android:roundIcon="@drawable/launcher_icon"

@@ -4,6 +4,7 @@ import {
   S,
   ui,
   goDiscover,
+  showSettings,
   goSearchView,
   openCollection,
   createPlaylist,
@@ -110,6 +111,9 @@ async function playlistMenu(e, pl) {
         <button class="menu-item" :class="{ active: isActive('search') }" @click="clickSearch">
           <span class="mi-icon"><Icon name="search" /></span><span>搜索</span>
         </button>
+        <button class="menu-item" :class="{ active: ui.view === 'settings' }" @click="showSettings()">
+          <span class="mi-icon"><Icon name="settings" /></span><span>设置</span>
+        </button>
       </div>
 
       <div class="menu-group">
@@ -121,6 +125,9 @@ async function playlistMenu(e, pl) {
         <button class="menu-item" :class="{ active: isActive('recent') }" @click="openCollection({ type: 'recent' })">
           <span class="mi-icon"><Icon name="clock" /></span><span>最近播放</span>
           <span class="mi-count">{{ S.recent.length || '' }}</span>
+        </button>
+        <button class="menu-item" :class="{ active: isActive('local') }" @click="openCollection({ type: 'local' })">
+          <span class="mi-icon"><Icon name="music" /></span><span>本地音乐</span>
         </button>
       </div>
 

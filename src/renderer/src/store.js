@@ -1,8 +1,12 @@
 /* 全局状态 + 数据操作（不含播放逻辑，播放见 player.js） */
-import { reactive, computed } from 'vue';
+import { reactive, computed, shallowRef } from 'vue';
 import { Api } from './api';
 import { toast } from './ui';
 import musicSources from '../../shared/music-sources.json';
+import { sourceHealth, sourceOrder } from './source-health';
+import { fadeSeconds, normalizeBands } from './sound';
+import DEFAULTS from '../../shared/state-defaults.json';
+export { sourceHealth, SourceHealth } from './source-health';
 
 /* ------------------------------ 常量 ------------------------------ */
 
@@ -38,27 +42,11 @@ export const CURATED = [
 
 /* ------------------------------ 状态 ------------------------------ */
 
-const DEFAULTS = {
-  version: 1,
-  quality: '320',
-  volume: 0.75,
-  mode: 'order',
-  source: 'netease',
-  favorites: [],
-  deleteOnUnlike: false,
-  recent: [],
-  playlists: [],
-  queue: [],
-  queueIndex: 0,
-  lastTrack: null,
-  lastTime: 0,
-  showTranslation: true,
-};
-
-export const S = reactive({ ...DEFAULTS });
+export const S = reactive(JSON.parse(JSON.stringify(DEFAULTS)));
 
 export const ui = reactive({
   libraryLoaded: false,
+  libraryError: '',
   view: 'discover',
   collection: null,
   searchInput: '',
@@ -70,7 +58,17 @@ export const ui = reactive({
   quotaText: '',
 });
 
-export const currentTrack = computed(() => S.queue[S.queueIndex] || null);
+// 备用音源只影响本次播放。队列、历史、收藏和持久化始终指向用户选择的原曲。
+const switched = shallowRef(null);
+export const queueTrack = computed(() => S.queue[S.queueIndex] || null);
+export function setPlaybackTrack(track) {
+  switched.value = track ? { original: queueTrack.value, track: reactive(track) } : null;
+}
+export const currentTrack = computed(() =>
+  switched.value?.original === queueTrack.value ? switched.value.track : queueTrack.value);
+export function libraryTrack(track) {
+  return track && track === switched.value?.track ? switched.value.original : track;
+}
 export const canBack = computed(() => ui.historyPos > 0);
 export const canForward = computed(() => ui.historyPos < ui.history.length - 1);
 
@@ -106,14 +104,14 @@ export function saveCardCover(source, kw, url) {
   } catch { /* 存储空间不足不影响首页 */ }
 }
 
-export async function coverUrl(track, size = '500') {
-  if (!track) return '';
+export async function coverUrl(track, size = '500', purpose) {
+  if (!track || track.source === 'local') return '';
   if (track.pic && size === '500') return track.pic;
   if (!track.pic_id) return '';
   const k = `${track.source}:${track.pic_id}:${size}`;
   if (picCache.has(k)) return picCache.get(k);
   try {
-    const { url } = await Api.pic({ source: track.source, id: track.pic_id, size });
+    const { url } = await Api.pic({ source: track.source, id: track.pic_id, size, purpose });
     if (url) picCache.set(k, url);
     if (size === '500' && url) track.pic = url;
     return url || '';
@@ -125,7 +123,7 @@ export async function coverUrl(track, size = '500') {
 export async function searchCurated(kw, source = S.source) {
   const key = `${source}:${kw}`;
   if (cardTracks.has(key)) return cardTracks.get(key);
-  const tracks = await Api.search({ source, name: kw, count: 20, pages: 1 });
+  const tracks = await Api.search({ source, name: kw, count: 20, pages: 1, purpose: 'recommend' });
   if (tracks.length) cardTracks.set(key, tracks);
   return tracks;
 }
@@ -133,30 +131,25 @@ export async function searchCurated(kw, source = S.source) {
 /* ------------------------------ 持久化 ------------------------------ */
 
 export function serialize() {
-  return {
-    version: 1,
-    quality: S.quality,
-    volume: S.volume,
-    mode: S.mode,
-    source: S.source,
-    favorites: S.favorites,
-    deleteOnUnlike: S.deleteOnUnlike,
-    recent: S.recent,
-    playlists: S.playlists,
-    queue: S.queue,
-    queueIndex: S.queueIndex,
-    lastTrack: currentTrack.value,
-    lastTime: S.lastTime,
-    showTranslation: S.showTranslation,
-  };
+  const data = Object.fromEntries(Object.keys(DEFAULTS).map(key => [key, S[key]]));
+  data.lastTrack = queueTrack.value;
+  return data;
 }
 
 let saveTimer = null;
-function saveNow(unliked) {
+export async function saveNow(unliked) {
   clearTimeout(saveTimer);
+  if (ui.libraryError) return { ok: false, error: ui.libraryError };
   // IPC 走结构化克隆，reactive 代理必须先转成普通对象
   const plain = JSON.parse(JSON.stringify(serialize()));
-  return Api.state.save(plain, unliked);
+  try {
+    const result = await Api.state.save(plain, unliked);
+    if (result?.ok === false) toast(result.error || '本地数据保存失败', 'err');
+    return result;
+  } catch (error) {
+    toast('本地数据保存失败', 'err');
+    return { ok: false, error: error.message };
+  }
 }
 
 export function persist() {
@@ -165,8 +158,22 @@ export function persist() {
 }
 
 export async function loadState() {
-  const saved = await Api.state.load();
-  if (!saved) return;
+  ui.libraryError = '正在读取本地数据';
+  let saved;
+  try {
+    saved = await Api.state.load();
+    if (!saved) throw Error('读取本地数据失败');
+  } catch (error) {
+    ui.libraryError = error.message + '，已暂停保存，请从备份恢复或重启。';
+    toast(ui.libraryError, 'err');
+    return;
+  }
+  hydrate(saved);
+  if (saved.recoveryNotice) toast(saved.recoveryNotice, 'info', 8000);
+}
+
+export function hydrate(saved) {
+  clearTimeout(saveTimer);
   for (const k of [
     'quality',
     'mode',
@@ -178,27 +185,34 @@ export async function loadState() {
     'queue',
     'queueIndex',
     'showTranslation',
+    'autoUpdate',
     'lastTime',
   ]) {
     if (saved[k] !== undefined && saved[k] !== null) S[k] = saved[k];
   }
   if (!SOURCES.some(s => s.value === S.source)) S.source = 'kugou';
+  S.equalizer = normalizeBands(saved.equalizer);
+  S.gapless = saved.gapless === true;
+  S.fadeSeconds = fadeSeconds(saved.fadeSeconds);
+  S.sourceOrder = Array.isArray(saved.sourceOrder) && saved.sourceOrder.length ? sourceOrder(saved.sourceOrder) : [];
   if (typeof saved.volume === 'number') S.volume = saved.volume;
   S.lastTrack = saved.lastTrack || null;
   if (!S.queue.length && S.lastTrack) S.queue = [{ ...S.lastTrack }];
   S.queueIndex = Math.min(Math.max(0, S.queueIndex), Math.max(0, S.queue.length - 1));
+  ui.libraryError = '';
 }
 
 /* ------------------------------ 收藏 / 历史 ------------------------------ */
 
 export function isLiked(track) {
   if (!track) return false;
-  const k = keyOf(track);
+  const k = keyOf(libraryTrack(track));
   return S.favorites.some((t) => keyOf(t) === k);
 }
 
 export function toggleLike(track) {
   if (!track) return false;
+  track = libraryTrack(track);
   const k = keyOf(track);
   const i = S.favorites.findIndex((t) => keyOf(t) === k);
   if (i >= 0) {
@@ -245,6 +259,7 @@ export function createPlaylist(name) {
 }
 
 export function addToPlaylist(playlistId, track) {
+  track = libraryTrack(track);
   const pl = S.playlists.find((p) => p.id === playlistId);
   if (!pl) return;
   if (pl.tracks.some((t) => keyOf(t) === keyOf(track))) {
@@ -503,6 +518,14 @@ export function goDiscover() {
   refreshQuota();
 }
 
+export function showSettings(section = 'general') {
+  if (ui.view === 'settings' && ui.section === section) return;
+  invalidateSearch();
+  ui.view = 'settings';
+  ui.section = section;
+  pushHistory({ type: 'settings', section });
+}
+
 export function openCollection(spec) {
   invalidateSearch();
   ui.collection = spec;
@@ -530,6 +553,9 @@ function applyHistory(spec) {
   invalidateSearch();
   if (spec.type === 'discover') {
     ui.view = 'discover';
+  } else if (spec.type === 'settings') {
+    ui.view = 'settings';
+    ui.section = spec.section;
   } else if (spec.type === 'search') {
     Object.assign(ui.search, spec.search, { loading: false });
     ui.searchInput = ui.search.q;
@@ -613,7 +639,7 @@ export async function runSearch(q, { append = false, album = ui.search.album } =
         const backups = ['tidal', 'qobuz'].includes(sourceConfig.value)
           ? ['joox', 'kugou', 'migu'] : ['migu', 'kugou', 'joox'];
         let failure;
-        for (const other of backups) {
+        for (const other of sourceHealth.rank(backups, S.sourceOrder, 'search')) {
           if (other === sourceConfig.value) continue;
           try {
             const rows = await Api.search({ source: other, name: query, count: 20, pages: 1, album: false });
@@ -661,7 +687,7 @@ export function setSearchSource(value) {
   if (!SOURCES.find(s => s.value === value)?.album) ui.search.album = false;
   persist();
   cardTracks.clear();
-  if (ui.search.q) runSearch(ui.search.q);
+  if (ui.view !== 'settings' && ui.search.q) runSearch(ui.search.q);
 }
 
 export function toggleAlbum() {

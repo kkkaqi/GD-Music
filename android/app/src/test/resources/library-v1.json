@@ -1,0 +1,12 @@
+{
+  "app": "gd-music", "type": "library", "version": 1,
+  "favorites": [
+    { "id": "1", "source": "netease", "name": "示例曲", "artist": ["甲", "乙"], "album": "专辑甲" },
+    { "id": "2", "source": "migu", "name": "示例曲 (Live)", "artist": ["乙", "甲"], "access": "VIP" }
+  ],
+  "playlists": [
+    { "id": "demo", "name": "我的歌单", "tracks": [
+      { "id": "1", "source": "netease", "name": "示例曲", "artist": ["甲", "乙"], "album": "专辑甲" }
+    ] }
+  ]
+}

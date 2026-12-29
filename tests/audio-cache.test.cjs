@@ -6,6 +6,26 @@ const path = require('node:path');
 const { AudioCache } = require('../src/main/audio-cache');
 const { audioName } = require('../src/main/audio-files');
 
+test('状态轮询和未改变的收藏不重复访问文件，手动刷新可感知外部删除', async t => {
+  const cache = make(t);
+  const songs = Array.from({ length: 55 }, (_, i) => ({ ...track, id: String(i) }));
+  let reads = 0;
+  const lookup = cache.lookup.bind(cache);
+  cache.lookup = p => { reads++; return lookup(p); };
+  cache.syncFavorites(songs);
+  await cache.idle();
+  reads = 0;
+  for (let i = 0; i < 40; i++) assert.equal(cache.status().ready, 55);
+  cache.syncFavorites(structuredClone(songs));
+  await cache.idle();
+  assert.equal(reads, 0);
+  const file = lookup(songs[0]).file;
+  fs.unlinkSync(file);
+  cache.retry();
+  await cache.idle();
+  assert.ok(lookup(songs[0]));
+});
+
 test('按歌名和歌手命名，重复曲目不覆盖，下载目录只展示音频', async t => {
   const cache = make(t);
   const song = { ...track, name: '晴天: Live?', artist: ['甲', '乙'] };
@@ -407,6 +427,32 @@ test('下载队列逐首间隔至少8秒', async t => {
   assert.equal(started.length, 2);
   assert.ok(started[1] - started[0] >= 8000);
   assert.equal(cache.status().ready, 2);
+});
+
+test('临时失败转为永久失败后清除旧重试，不重复排队', async t => {
+  let requests = 0;
+  const cache = make(t, async () => {
+    requests++;
+    return new Response('', { status: requests === 2 ? 404 : 503 });
+  });
+  cache.syncFavorites([track]);
+  await cache.idle();
+  assert.equal(requests, 2);
+  assert.equal(cache.status().failed, 1);
+  assert.equal(cache.retries.size, 0);
+});
+
+test('等待队列中其余文件不每秒重复扫描，到达任务时仍复核本地文件', async t => {
+  const cache = make(t);
+  const songs = Array.from({ length: 12 }, (_, i) => ({ ...track, id: String(i) }));
+  let reads = 0;
+  const lookup = cache.lookup.bind(cache);
+  cache.lookup = (...args) => { reads++; return lookup(...args); };
+  cache.syncFavorites(songs);
+  await cache.idle();
+  assert.equal(cache.status().ready, 12);
+  // 整批扫描一次、轮到该曲复核一次、保存后校验一次。
+  assert.equal(reads, songs.length * 3);
 });
 
 test('等待期间取消收藏不会下载已取消的任务', async t => {

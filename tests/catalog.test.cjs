@@ -5,6 +5,20 @@ const { AudioCache } = require('../src/main/audio-cache');
 const catalog = require('../src/main/catalog');
 const api = require('../src/main/api');
 
+test('GD 限流且备用目录也失败时，保留限流状态和冷却时间供自动排序使用', async t => {
+  const Gate = require('../src/main/request-gate').RequestGate;
+  t.mock.method(Gate.prototype, 'acquire', async () => {});
+  t.mock.method(Gate.prototype, 'defer', () => {});
+  t.mock.method(global, 'fetch', async () => new Response('', { status: 429, headers: { 'Retry-After': '420' } }));
+  t.mock.method(catalog, 'search', async () => { throw Error('目录暂不可用'); });
+  await assert.rejects(api.search({ source: 'netease', name: '模拟限流和备用目录故障' }), error => {
+    assert.match(error.message, /备用目录查询失败/);
+    assert.equal(error.status, 429);
+    assert.equal(error.retryAfterMs, 420000);
+    return true;
+  });
+});
+
 test('GD 空结果才查备用目录，恢复后优先返回 GD，保留 VIP 和音频 ID', async t => {
   t.mock.method(require('../src/main/request-gate').RequestGate.prototype, 'acquire', async () => {});
   let publicCalls = 0, websiteCalls = 0;

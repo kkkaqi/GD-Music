@@ -207,6 +207,10 @@ final class WebsiteApi {
         if (request != null) request.answer().completeExceptionally(error);
     }
 
+    void closeIfIdle() {
+        if (pending == null) closeBrowser();
+    }
+
     private void closeBrowser() {
         main.removeCallbacks(release);
         ready = false;

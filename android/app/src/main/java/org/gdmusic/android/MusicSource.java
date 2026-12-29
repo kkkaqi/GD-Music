@@ -15,7 +15,8 @@ enum MusicSource {
     JOOX("joox", "JOOX"),
     // 已有收藏和下载仍通过原音源 ID 定位。
     TENCENT("tencent", "QQ 音乐"),
-    KUWO("kuwo", "酷我");
+    KUWO("kuwo", "酷我"),
+    LOCAL("local", "本地音乐");
 
     static final java.util.List<MusicSource> ACTIVE = java.util.Collections.unmodifiableList(
             java.util.Arrays.asList(NETEASE, KUGOU, MIGU, STREETVOICE, AUDIUS, TIDAL, QOBUZ, BILIBILI, APPLE, YTMUSIC, EMBEAT));
@@ -38,6 +39,7 @@ enum MusicSource {
     }
 
     java.util.List<MusicSource> playbackBackups() {
+        if (this == LOCAL) return java.util.Collections.emptyList();
         if (direct() || publicApi()) return ONLINE;
         var choices = new java.util.ArrayList<>(ONLINE);
         var preferred = java.util.Arrays.asList(KUGOU, MIGU, NETEASE, JOOX, BILIBILI);
@@ -51,7 +53,7 @@ enum MusicSource {
     }
 
     boolean streamOnly() {
-        return this == EMBEAT || this == STREETVOICE || this == AUDIUS;
+        return this == LOCAL || this == EMBEAT || this == STREETVOICE || this == AUDIUS;
     }
 
     final String id;
