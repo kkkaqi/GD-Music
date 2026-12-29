@@ -290,97 +290,131 @@ svg {
   color: var(--txt);
 }
 
-.search-opts select {
+/* 共用原生选择器的顶层弹出层，键盘导航、滚动和边缘避让交给 Chromium。 */
+select,
+select::picker(select) {
   appearance: base-select;
+}
+
+select {
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+  transition: color .16s, background .16s, border-color .16s, box-shadow .16s;
+}
+
+select::picker-icon {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: 1px 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-1.5px) rotate(45deg);
+  opacity: .72;
+  transition: transform .2s var(--ease), opacity .15s;
+}
+
+select:open::picker-icon {
+  transform: translateY(1.5px) rotate(-135deg);
+  opacity: 1;
+}
+
+select::picker(select) {
+  -webkit-app-region: no-drag;
+  min-width: max(182px, anchor-size(width));
+  max-height: min(362px, 60vh);
+  margin-block: 6px;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 5px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+  background: var(--bg-2);
+  color: var(--txt);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(38, 27, 84, .13), 0 2px 6px rgba(38, 27, 84, .05);
+}
+
+select option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 35px;
+  padding: 7px 34px 7px 11px;
+  border-radius: 9px;
+  color: var(--txt-2);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: normal;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+select option:hover,
+select option:focus-visible {
+  background: var(--bg);
+  color: var(--txt);
+}
+
+select option:checked {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-weight: 650;
+}
+
+select option:focus-visible {
+  outline: 1px solid var(--accent-light);
+  outline-offset: -1px;
+}
+
+select option::checkmark {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: calc(50% - 4px);
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  select::picker(select) { animation: picker-in .16s var(--ease); }
+}
+
+@keyframes picker-in {
+  from { opacity: 0; transform: scale(.98); }
+}
+
+.search-opts select {
   gap: 5px;
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--txt-2);
   font-size: 11.5px;
   font-weight: 600;
   padding: 3px 7px;
-  cursor: pointer;
-  max-width: 110px;
   border-radius: 999px;
-  transition: color 0.15s, background 0.15s;
 }
 
 .search-opts select:hover,
+.search-opts select:focus-visible,
 .search-opts select:open {
-  color: var(--accent);
+  color: var(--accent-2);
   background: var(--accent-soft);
-}
-
-.search-opts select::picker-icon {
-  content: "";
-  width: 5.5px;
-  height: 5.5px;
-  margin-left: 1px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: translateY(-1.5px) rotate(45deg);
-  opacity: 0.72;
-  transition: transform 0.18s var(--ease), opacity 0.15s;
-}
-
-.search-opts select:open::picker-icon {
-  transform: translateY(1.5px) rotate(-135deg);
-  opacity: 1;
-}
-
-.search-opts select::picker(select) {
-  appearance: base-select;
-  border: 1px solid rgba(36, 26, 72, 0.12);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(22px);
-  box-shadow: 0 14px 36px rgba(28, 20, 66, 0.16), 0 2px 8px rgba(28, 20, 66, 0.06);
-  padding: 6px;
-  margin: 6px 0;
-  min-width: 168px;
-  color: var(--txt);
-  font-weight: 500;
-}
-
-.search-opts select option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--txt);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.14s, color 0.14s;
-}
-
-.search-opts select option:hover,
-.search-opts select option:focus-visible {
-  background: var(--panel-2);
-  color: var(--txt);
-  outline: none;
-}
-
-.search-opts select option:checked {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 650;
-}
-
-.search-opts select option::checkmark {
-  order: 2;
-  content: "";
-  width: 7px;
-  height: 4px;
-  margin-left: auto;
-  border-left: 1.8px solid var(--accent);
-  border-bottom: 1.8px solid var(--accent);
-  transform: rotate(-45deg) translateY(-1px);
 }
 
 .win-controls {
@@ -1731,13 +1765,8 @@ body:not(.playing) .trow.current .c-idx .num {
 }
 
 .quality-btn {
-  appearance: base-select;
-  color-scheme: light;
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   background: var(--bg);
-  cursor: pointer;
   margin-left: 2px;
   padding: 0 11px;
   height: 27px;
@@ -1748,96 +1777,19 @@ body:not(.playing) .trow.current .c-idx .num {
   color: var(--txt-2);
   letter-spacing: 0.01em;
   max-width: 162px;
-  outline: none;
-  transition: color 0.16s, border-color 0.16s, background 0.16s, box-shadow 0.16s;
 }
 
-.quality-btn:hover {
-  color: var(--accent);
-  border-color: rgba(99, 91, 255, 0.34);
-  background: var(--accent-soft);
-}
-
-.quality-btn:open {
-  color: var(--accent);
-  border-color: rgba(99, 91, 255, 0.45);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 3px var(--accent-ring);
-}
-
+.quality-btn:hover,
+.quality-btn:open,
 .quality-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.quality-btn::picker-icon {
-  content: "";
-  width: 5.5px;
-  height: 5.5px;
-  margin-left: 1px;
-  border-right: 1.6px solid currentColor;
-  border-bottom: 1.6px solid currentColor;
-  transform: translateY(-1.5px) rotate(45deg);
-  opacity: 0.72;
-  transition: transform 0.18s var(--ease), opacity 0.15s;
-}
-
-.quality-btn:open::picker-icon {
-  transform: translateY(1.5px) rotate(-135deg);
-  opacity: 1;
-}
-
-.quality-btn::picker(select) {
-  appearance: base-select;
-  border: 1px solid rgba(36, 26, 72, 0.12);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(22px);
-  box-shadow: 0 14px 36px rgba(28, 20, 66, 0.16), 0 2px 8px rgba(28, 20, 66, 0.06);
-  padding: 6px;
-  margin: 8px 0;
-  min-width: 172px;
-  color: var(--txt);
-  font-weight: 500;
-}
-
-.quality-btn option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 11px;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--txt);
-  font-size: 12.5px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  cursor: pointer;
-  transition: background 0.14s, color 0.14s;
-}
-
-.quality-btn option:hover,
-.quality-btn option:focus-visible {
-  background: var(--panel-2);
-  color: var(--txt);
-  outline: none;
-}
-
-.quality-btn option:checked {
+  color: var(--accent-2);
+  border-color: rgba(99, 91, 255, .34);
   background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 650;
 }
 
-.quality-btn option::checkmark {
-  order: 2;
-  content: "";
-  width: 7px;
-  height: 4px;
-  margin-left: auto;
-  border-left: 1.8px solid var(--accent);
-  border-bottom: 1.8px solid var(--accent);
-  transform: rotate(-45deg) translateY(-1px);
+.quality-btn:open,
+.quality-btn:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 .progress-row {
@@ -2561,6 +2513,45 @@ body:not(.playing) .trow.current .c-idx .num {
   border-color: rgba(217, 56, 72, 0.35);
   color: var(--danger);
 }
+
+.toasts.top {
+  top: 66px;
+  bottom: auto;
+}
+
+.toast.top-toast {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 18px 10px 13px;
+  background: var(--bg-2);
+  border-color: var(--line);
+  color: var(--txt);
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px rgba(28, 20, 66, 0.1), 0 1px 3px rgba(28, 20, 66, 0.05);
+}
+
+.top-toast .ic {
+  flex: none;
+  color: var(--accent);
+}
+.top-toast .ic svg { width: 20px; height: 20px; stroke-width: 2; }
+.top-toast.err .ic { color: var(--danger); }
+.top-toast.ok .ic {
+  padding: 2px;
+  border-radius: 50%;
+  background: #29966e;
+  color: white;
+}
+.top-toast.ok .ic svg { width: 14px; height: 14px; stroke-width: 2.8; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .top-toast { animation: fadeIn 0.18s ease, notice-out 0.7s ease-in-out 3s forwards; }
+}
+
+@keyframes notice-out { to { opacity: 0; } }
 
 /* ---------------- 响应式 ---------------- */
 

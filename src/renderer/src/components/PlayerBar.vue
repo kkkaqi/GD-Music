@@ -1,10 +1,11 @@
 <script setup>
 import { ref, computed } from 'vue';
 import Icon from './Icon.vue';
+import QualitySelect from './QualitySelect.vue';
 import SliderBar from './SliderBar.vue';
 import { updateGain } from '../transitions';
 import { desktopLyrics, toggleDesktopLyrics } from '../desktop-lyrics-sync';
-import { S, ui, fmtTime, QUALITIES, isLiked, toggleLike, currentTrack } from '../store';
+import { S, ui, fmtTime, isLiked, toggleLike, currentTrack } from '../store';
 import {
   player,
   audio,
@@ -12,7 +13,6 @@ import {
   next,
   prev,
   cycleMode,
-  setQuality,
   seekRatio,
   setVolume,
   toggleMute,
@@ -116,9 +116,7 @@ function likeCurrent() {
           </button>
         </div>
         <div class="controls-side right">
-          <select class="quality-btn" aria-label="选择音质" title="选择音质" :value="S.quality" @change="setQuality($event.target.value)">
-            <option v-for="quality in QUALITIES" :key="quality.value" :value="quality.value">{{ quality.label }} · {{ quality.desc }}</option>
-          </select>
+          <QualitySelect class="quality-btn" aria-label="选择音质" title="选择音质" />
         </div>
       </div>
 

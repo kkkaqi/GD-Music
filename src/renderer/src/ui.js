@@ -1,5 +1,5 @@
 /* 轻量 UI 层：Toast / Modal / 右键菜单 —— 全部用响应式状态驱动 */
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 
 /* ----------------------------- Toast ----------------------------- */
 
@@ -13,6 +13,16 @@ export function toast(msg, kind = 'info', ms = 2600) {
     const i = toasts.findIndex((t) => t.id === id);
     if (i >= 0) toasts.splice(i, 1);
   }, ms);
+}
+
+// 顶部只显示最近一次操作的反馈，重复操作时重新计时。
+export const topToast = ref(null);
+let topToastTimer;
+export function showTopToast(msg, kind = 'info') {
+  clearTimeout(topToastTimer);
+  topToast.value = { id: ++toastId, msg, kind };
+  // 显示 3 秒后淡出 0.7 秒。后台窗口可能暂停绘制，不依赖动画结束事件清理。
+  topToastTimer = setTimeout(() => { topToast.value = null; }, 3700);
 }
 
 /* ----------------------------- Modal ----------------------------- */

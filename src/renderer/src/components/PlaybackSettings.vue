@@ -45,7 +45,7 @@ function schedule() {
     </label>
     <label class="pref">
       <span>淡入淡出<small>在歌曲开头和结尾逐渐改变音量</small></span>
-      <select :value="S.fadeSeconds" @change="setTransition(S.gapless, Number($event.target.value))">
+      <select aria-label="淡入淡出" :value="S.fadeSeconds" @change="setTransition(S.gapless, Number($event.target.value))">
         <option :value="0">关闭</option><option v-for="n in 10" :key="n" :value="n">{{ n }} 秒</option>
       </select>
     </label>

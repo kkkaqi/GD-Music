@@ -43,6 +43,7 @@ watch(
 
 function onKey(e) {
   const tag = (e.target.tagName || '').toUpperCase();
+  if (tag === 'OPTION' || (tag === 'SELECT' && e.target.matches(':open'))) return;
   const typing =
     tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable;
 

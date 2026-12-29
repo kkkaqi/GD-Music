@@ -21,6 +21,8 @@ module.exports = async function testLibrary({ dir, dialog, wc, waitFor, wav, che
   await menu('设置');
   await waitFor("!!document.querySelector('.settings .pref select')");
   await capture('settings');
+  await require('./electron-settings.cjs')({ js, waitFor, press });
+  checks.push('styled selectors and non-blocking release notices that disappear automatically');
   await tab('音源管理');
   await waitFor("document.querySelectorAll('.source-line:not(.headings)').length===12");
   const first = await js("document.querySelector('.source-line strong').textContent.slice(2)");
@@ -31,6 +33,7 @@ module.exports = async function testLibrary({ dir, dialog, wc, waitFor, wav, che
   await js("document.querySelector('.source-head .btn').click()");
   await tab('播放与音效');
   await waitFor("document.querySelectorAll('.band input').length===5");
+  assert.equal(await js("getComputedStyle(document.querySelector('.playback-settings select')).appearance"), 'base-select');
   await press('.presets button','人声');
   assert.equal(await js("document.querySelectorAll('.band input')[2].value"), '3');
   await press('.timer button','开始计时');

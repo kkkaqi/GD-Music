@@ -24,6 +24,7 @@ export const ICONS = {
   x: stroke('<path d="M18 6L6 18M6 6l12 12"/>'),
   plus: stroke('<path d="M12 5v14M5 12h14"/>'),
   check: stroke('<path d="M4.5 12.5l5 5L20 6.5"/>'),
+  refresh: stroke('<path d="M20 5v5h-5M4 19v-5h5"/><path d="M4.4 9a8 8 0 0113.3-2.7L20 10M4 14l2.3 3.7A8 8 0 0019.6 15"/>'),
   info: stroke('<circle cx="12" cy="12" r="9"/><path d="M12 11.5v5"/><path d="M12 7.6h.01" stroke-width="2.4"/>'),
 
   'win-min': stroke('<path d="M5 12h14"/>'),

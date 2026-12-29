@@ -2,12 +2,13 @@
 import { onMounted, ref, watch } from 'vue';
 import { Api } from '../api';
 import { toast } from '../ui';
-import { S, ui, persist, showSettings, SOURCES, QUALITIES, setSearchSource } from '../store';
-import { setQuality } from '../player';
+import { S, ui, persist, showSettings, SOURCES, setSearchSource } from '../store';
+import QualitySelect from './QualitySelect.vue';
+import Icon from './Icon.vue';
 import SourcePanel from './SourcePanel.vue';
 import LibrarySettings from './LibrarySettings.vue';
 import PlaybackSettings from './PlaybackSettings.vue';
-import { checkRelease, release } from '../release-check';
+import { checkRelease, openRelease, release } from '../release-check';
 
 const tabs = { general: '常规', sound: '播放与音效', sources: '音源管理', library: '备份与同步' };
 const directory = ref('');
@@ -40,19 +41,17 @@ async function changeDirectory(reset) {
       <h2>播放偏好</h2>
       <label class="pref">
         <span>搜索音源<small>优先搜索的平台，自动换源不改变此项</small></span>
-        <select :value="S.source" @change="setSearchSource($event.target.value)">
+        <select aria-label="搜索音源" :value="S.source" @change="setSearchSource($event.target.value)">
           <option v-for="s in SOURCES" :key="s.value" :value="s.value">{{ s.label }}</option>
         </select>
       </label>
       <label class="pref">
         <span>首选音质<small>实际播放音质以音源返回结果为准</small></span>
-        <select :value="S.quality" @change="setQuality($event.target.value)">
-          <option v-for="q in QUALITIES" :key="q.value" :value="q.value">{{ q.label }} · {{ q.desc }}</option>
-        </select>
+        <QualitySelect aria-label="首选音质" />
       </label>
       <label class="pref">
         <span>播放顺序</span>
-        <select v-model="S.mode" @change="persist()">
+        <select aria-label="播放顺序" v-model="S.mode" @change="persist()">
           <option value="order">列表循环</option><option value="single">单曲循环</option><option value="shuffle">随机播放</option>
         </select>
       </label>
@@ -80,8 +79,10 @@ async function changeDirectory(reset) {
       <div class="pref">
         <span>GD Music {{ version }}<small v-if="release.message">{{ release.message }}</small></span>
         <div class="buttons">
-          <button class="btn ghost" :disabled="release.busy" @click="checkRelease(true)">{{ release.busy ? '检查中…' : '检查更新' }}</button>
-          <button class="link-btn" v-if="release.url" @click="Api.app.openExternal(release.url)">查看新版</button>
+          <button class="btn ghost check-update" :aria-busy="release.busy" :disabled="release.busy" @click="checkRelease(true)">
+            <Icon name="refresh" />{{ release.busy ? '检查中…' : '检查更新' }}
+          </button>
+          <button class="link-btn" v-if="release.url && !release.busy" @click="openRelease">查看新版</button>
         </div>
       </div>
     </div>
@@ -105,10 +106,35 @@ async function changeDirectory(reset) {
 .pref + .pref { border-top: 1px solid var(--line); }
 .pref > span { min-width: 0; overflow-wrap: anywhere; }
 .pref small { display: block; color: var(--txt-3); font-size: 12px; margin-top: 5px; line-height: 1.5; }
-.pref select { flex-shrink: 0; cursor: pointer; max-width: 46%; min-width: 148px; padding: 8px 10px; color: var(--txt-2); font: inherit; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
+.pref select {
+  flex: none;
+  width: 212px;
+  height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--txt-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.pref select:hover { border-color: var(--line-2); background: var(--bg-3); }
+.pref select:open, .pref select:focus-visible {
+  background: var(--bg-2);
+  color: var(--accent-2);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
 .pref input[type="checkbox"] { width: 18px; height: 18px; margin-right: 6px; accent-color: var(--accent); }
 .pref .buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .settings .btn { flex-shrink: 0; }
 .settings .btn:disabled { opacity: 0.55; }
-.settings nav button:focus-visible, .pref select:focus-visible { outline: 2px solid var(--accent); }
+.settings .check-update { color: var(--accent-2); background: var(--accent-soft); border-color: var(--accent-ring); }
+.settings .check-update:hover { color: var(--accent-2); border-color: var(--accent-light); }
+.check-update[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .check-update[aria-busy="true"] .ic { animation: checking-release 1s linear infinite; }
+}
+@keyframes checking-release { to { transform: rotate(360deg); } }
+.settings nav button:focus-visible { outline: 2px solid var(--accent); }
 </style>
