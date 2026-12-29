@@ -83,11 +83,12 @@ final class PlaybackRecovery implements Player.Listener {
         EnumSet<MusicSource> tried = current.tried.clone();
         search = executor.submit(() -> {
             MusicApi.Track alternate = null;
-            for (MusicSource source : MusicSource.ACTIVE) {
+            MusicApi.Track original = TrackMatch.forPlayback(current.original);
+            for (MusicSource source : original.source().playbackBackups()) {
                 if (Thread.currentThread().isInterrupted()) return;
                 if (!tried.add(source)) continue;
                 try {
-                    alternate = api.findMatch(context, current.original, source, 5);
+                    alternate = api.findMatch(context, original, source, 5);
                     if (alternate != null) break;
                 } catch (IOException ignored) {
                     // Another provider may still have this recording.
@@ -125,7 +126,7 @@ final class PlaybackRecovery implements Player.Listener {
 
     static boolean missingAudio(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof MusicApi.NoAudio) return true;
+            if (cause instanceof MusicApi.NoAudio || cause instanceof WebsiteApi.Unavailable) return true;
         }
         return false;
     }

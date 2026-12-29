@@ -7,7 +7,7 @@
  *
  * 职责：
  *  1. 统一发起请求（渲染进程不直接联网，规避 file:// 的跨域限制）
- *  2. 遵守平台频率限制：5 分钟内不超过 50 次
+ *  2. 共享请求额度，10 秒内不超过 5 次、1 分钟内不超过 10 次
  *  3. 内存 + 磁盘两级缓存，减少重复请求
  *  4. 同一请求合并（in-flight dedupe）
  */
@@ -21,8 +21,9 @@ const direct = require('./direct-music');
 const catalog = require('./catalog');
 let websiteUnavailableUntil = 0;
 const directSources = new Set(musicSources.filter(s => s.direct).map(s => s.value));
+const publicSources = new Set(['netease', 'joox', 'bilibili']);
 // 旧收藏和播放队列继续用原来的平台 ID，不能按新菜单位置重新解释。
-const websiteSources = new Set([...musicSources.filter(s => !s.direct).map(s => s.value), 'spotify', 'tencent', 'kuwo', 'joox']);
+const websiteSources = new Set([...musicSources.filter(s => !s.direct).map(s => s.value), 'spotify', 'tencent', 'kuwo']);
 const gate = new RequestGate();
 
 const BASE = 'https://music-api.gdstudio.xyz/api.php';
@@ -31,9 +32,7 @@ const WEBSITE = 'https://music.gdstudio.org/';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
-// 官方限制 50 次 / 5 分钟。自己留 2 次余量，避免边界抖动。
-const RATE_WINDOW_MS = 5 * 60 * 1000;
-const RATE_MAX = 48;
+const RATE_COOLDOWN_MS = 5 * 60 * 1000;
 
 const TTL = {
   search: 6 * 60 * 60 * 1000,
@@ -119,10 +118,27 @@ function remember(key, ttl, data) {
   if (mem.size > 400) mem.delete(mem.keys().next().value);
 }
 
-async function request(params, ttl, options = {}, transport = null) {
-  if (!options.catalog && !transport && websiteSources.has(String(params.source).replace(/_album$/, ''))) {
+function responseError(status, headers, detail) {
+  stats.errors++;
+  const retryable = status === 429 || (status >= 500 && status < 600);
+  const retryDelay = Math.max(retryAfterMs(headers.get('retry-after')), status === 429 ? RATE_COOLDOWN_MS : 30000);
+  if (retryable) gate.defer(retryDelay);
+  const message = {
+    429: '访问过于频繁，已触发平台限流，请稍等片刻',
+    503: 'GD 服务器繁忙（503），请稍后重试',
+    521: 'GD 服务器过载（521），请稍后重试',
+  }[status] || detail || `接口返回异常（HTTP ${status}）`;
+  return Object.assign(new Error(message), { status, retryable, retryAfterMs: retryDelay });
+}
+
+async function request(params, ttl, options = {}) {
+  const source = String(params.source).replace(/_album$/, '');
+  // 下载和网页歌单沿用原通道。公共 API 不依赖网页初始化，也不读取网页缓存。
+  const usePublic = publicSources.has(source) && !options.background && params.types !== 'playlist';
+  let transport = null;
+  if (!options.catalog && !usePublic && websiteSources.has(source)) {
     if (websiteRequester) transport = websiteRequester;
-    else if (!['netease', 'joox', 'bilibili'].includes(params.source)) throw Error('官网音源接口尚未初始化，请重启应用后重试');
+    else if (!publicSources.has(source)) throw Error('官网音源接口尚未初始化，请重启应用后重试');
   }
   const query = buildQuery(params);
   const key = options.catalog ? 'catalog:' + query : transport ? 'website:' + query :
@@ -152,10 +168,17 @@ async function request(params, ttl, options = {}, transport = null) {
       if (cacheable(params, data)) remember(key, ttl, data);
       return data;
     }
-    if (transport && Date.now() < websiteUnavailableUntil) {
-      throw Object.assign(Error('GD 网页暂不可用'), { retryable: true, retryAfterMs: websiteUnavailableUntil - Date.now() });
+    function checkWebsite() {
+      if (transport && Date.now() < websiteUnavailableUntil) {
+        throw Object.assign(Error('GD 网页暂不可用'), { retryable: true, retryAfterMs: websiteUnavailableUntil - Date.now() });
+      }
     }
-    await gate.acquire(options);
+    checkWebsite();
+    // 搜索、歌词、封面可能同时排队。首个请求发现网页不可用后，其他前台请求立即换源。
+    await gate.acquire(transport && !options.background ? {
+      ...options, onWait(ms) { checkWebsite(); options.onWait?.(ms); },
+    } : options);
+    if (!options.background) checkWebsite();
     stats.requests++;
     const url = `${BASE}?${query}`;
     let res;
@@ -176,16 +199,7 @@ async function request(params, ttl, options = {}, transport = null) {
       }
       throw Object.assign(new Error('网络连接失败，请检查网络或稍后重试'), { retryable: true });
     }
-    if (!res.ok) {
-      stats.errors++;
-      const retryDelay = Math.max(retryAfterMs(res.headers.get('retry-after')), res.status === 429 ? RATE_WINDOW_MS : 30000);
-      if (res.status === 429 || res.status >= 500) gate.defer(retryDelay);
-      throw Object.assign(new Error(
-        res.status === 429
-          ? '访问过于频繁，已触发平台限流，请稍等片刻'
-          : `接口返回异常（HTTP ${res.status}）`
-      ), { status: res.status, retryable: res.status === 429 || res.status >= 500, retryAfterMs: retryDelay });
-    }
+    if (!res.ok) throw responseError(res.status, res.headers);
     const text = await res.text();
     let data;
     try {
@@ -194,14 +208,8 @@ async function request(params, ttl, options = {}, transport = null) {
       stats.errors++;
       throw new Error('接口返回内容无法解析');
     }
-    if (data && data.code && data.code !== 200) {
-      const status = Number(data.code);
-      const transient = status === 429 || (status >= 500 && status < 600);
-      const delay = status === 429 ? RATE_WINDOW_MS : 30000;
-      if (transient) gate.defer(delay);
-      throw Object.assign(new Error(data.msg || data.message || `接口错误（code ${data.code}）`), {
-        status, retryable: transient, retryAfterMs: delay,
-      });
+    if (data && data.code && Number(data.code) !== 200) {
+      throw responseError(Number(data.code), res.headers, data.msg || data.message || `接口错误（code ${data.code}）`);
     }
     if (transport && typeof data?.url === 'string' && data.url) {
       try { data.url = new URL(data.url, WEBSITE).href; } catch { /* 无效链接交给业务接口处理 */ }
@@ -247,14 +255,16 @@ function normalizeTrack(item, source) {
 async function search({ source = 'netease', name, count = 20, pages = 1, album = false }) {
   if (!name || !String(name).trim()) throw new Error('请输入搜索关键词');
   if (album && directSources.has(source)) throw new Error('该音源仅支持歌曲搜索');
-  const src = album && !websiteRequester ? `${source}_album` : source;
-  const params = { types: album && websiteRequester ? 'search_album' : 'search', source: src, name: String(name).trim(), count, pages };
+  const websiteAlbum = album && !publicSources.has(source);
+  const src = album && !websiteAlbum ? `${source}_album` : source;
+  const params = { types: websiteAlbum ? 'search_album' : 'search', source: src, name: String(name).trim(), count, pages };
   const first = !album && Number(pages) === 1;
   const normalize = data => {
     if (!Array.isArray(data)) throw Error(String(data?.error || '搜索没有返回结果'));
     const unique = new Map();
     for (const item of data) {
       const track = normalizeTrack(item, source);
+      if (track && album && track.source === src) track.source = source;
       if (track && (!unique.has(track.id) || (unique.get(track.id).access && !track.access))) unique.set(track.id, track);
     }
     return [...unique.values()];
@@ -281,11 +291,14 @@ async function search({ source = 'netease', name, count = 20, pages = 1, album =
 
 async function trackUrl({ source = 'netease', id, url_id, br = '320', access }, options = {}) {
   if (access) throw Error('该歌曲有播放限制，请前往原平台查看权限');
-  const params = { types: 'url', source, id: url_id || id, br };
+  const preferTrackId = publicSources.has(source) && !options.background;
+  const primary = preferTrackId ? id || url_id : url_id || id;
+  const alternate = preferTrackId ? url_id : id;
+  const params = { types: 'url', source, id: primary, br };
   let data = await request(params, TTL.url, options);
-  // 网页导出可能保留换源前的解析 ID。仅空结果时尝试同源原始 ID，限流/服务错误继续由请求队列处理。
-  if (!cacheable(params, data) && url_id && id != null && String(url_id) !== String(id)) {
-    data = await request({ ...params, id }, TTL.url, options);
+  // 兼容旧收藏的双 ID。只在空结果时回退，限流或服务器错误不重复请求。
+  if (!cacheable(params, data) && alternate && String(alternate) !== String(primary)) {
+    data = await request({ ...params, id: alternate }, TTL.url, options);
   }
   if (!cacheable(params, data)) throw new Error('未能获取该歌曲的音频地址，请稍后重试');
   return { url: data.url, br: Number(data.br) || Number(br), size: Number(data.size) || 0 };
@@ -336,8 +349,8 @@ async function playlist({ source = 'netease', id }) {
 /** 供 UI 展示的配额信息 */
 function quota() {
   const now = Date.now();
-  const used = gate.stamps.filter((t) => now - t < RATE_WINDOW_MS).length;
-  return { used, max: RATE_MAX, windowMinutes: RATE_WINDOW_MS / 60000, stats: { ...stats } };
+  const used = gate.stamps.filter((t) => now - t < 60000).length;
+  return { used, max: 10, windowMinutes: 1, stats: { ...stats } };
 }
 
 module.exports = { initCache, setWebsiteRequester, search, trackUrl, pic, lyric, quota, playlist };

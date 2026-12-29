@@ -16,6 +16,16 @@ test('连续请求平滑发送，任意五分钟不超过48次', async () => {
   for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 6500);
   for (const time of times) assert.ok(times.filter(t => t > time - 300000 && t <= time).length <= 48);
 });
+test('短窗口和分钟窗口按照已有时间戳分别限流', async () => {
+  for (const [count, wait] of [[5, 10080], [10, 60080]]) {
+    const c = clock(), gate = new RequestGate(c);
+    gate.stamps = Array(count).fill(c.now());
+    assert.equal(gate.waitMs(), wait);
+    const start = c.now();
+    await gate.acquire();
+    assert.ok(c.now() - start >= wait - 80);
+  }
+});
 test('后台保留前台请求额度，服务端冷却期内不发送', async () => {
   const c = clock();
   const gate = new RequestGate(c);

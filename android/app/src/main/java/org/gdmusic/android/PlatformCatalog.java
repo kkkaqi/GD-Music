@@ -10,12 +10,30 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 // 仅解析曲目元数据。播放和下载仍由原有权限与音频解析流程处理。
 final class PlatformCatalog {
+    private static final class SectionUnavailable extends IOException {
+        SectionUnavailable() { super("B 站分区查询暂不可用"); }
+    }
+    private static final Set<String> MUSIC_SECTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "原创音乐", "翻唱", "演奏", "音乐现场", "音乐综合", "MV", "音乐教学", "电音", "VOCALOID·UTAU", "虚拟歌手"));
     private static final String PURCHASE = "data-eqho--modules--purchase-modal-launcher-url-value";
     private static final Pattern TRACK = Pattern.compile("/track/(\\d+)$");
+
+    static String platformPage(MusicSource source, String id) {
+        if (source == MusicSource.YTMUSIC && id.matches("[\\w-]{11}")) return "https://music.youtube.com/watch?v=" + id;
+        if (source == MusicSource.BILIBILI && id.matches("BV[a-zA-Z0-9]{10}")) return "https://www.bilibili.com/video/" + id;
+        if (!id.matches("[0-9]+")) return "";
+        return switch (source) {
+            case TIDAL -> "https://tidal.com/browse/track/" + id;
+            case QOBUZ -> "https://open.qobuz.com/track/" + id;
+            case APPLE -> "https://music.apple.com/hk/song/" + id;
+            default -> "";
+        };
+    }
 
     static boolean supports(MusicSource source) {
         return switch (source) {
@@ -37,6 +55,19 @@ final class PlatformCatalog {
         };
         boolean html = source == MusicSource.QOBUZ || source == MusicSource.YTMUSIC;
         var response = MusicApi.get(url, Collections.singletonMap("Accept", html ? "text/html" : "application/json"));
+        if (source == MusicSource.BILIBILI && (response.status() == 200 || response.status() == 412)) {
+            if (response.status() == 200) {
+                try {
+                    var rows = parse(source, response.body(), count);
+                    if (!rows.isEmpty()) return rows;
+                } catch (SectionUnavailable error) {
+                    // 分区接口也可能用 HTTP 200 和业务码 -412 表示不可用，继续尝试综合搜索。
+                }
+            }
+            if (Thread.currentThread().isInterrupted()) throw new IOException("搜索已取消");
+            response = MusicApi.get("https://api.bilibili.com/x/web-interface/search/all/v2?keyword=" + q + "&page=1",
+                    Collections.emptyMap());
+        }
         if (response.status() != 200) throw new IOException("备用目录不可用（HTTP " + response.status() + "）");
         return parse(source, response.body(), count);
     }
@@ -60,6 +91,7 @@ final class PlatformCatalog {
                 videos(body, tracks, count);
             } else {
                 JSONObject data = new JSONObject(body);
+                if (source == MusicSource.BILIBILI && data.optInt("code") == -412) throw new SectionUnavailable();
                 JSONArray rows;
                 if (source == MusicSource.NETEASE && data.optInt("code") == 200) {
                     var result = data.getJSONObject("result");
@@ -71,6 +103,7 @@ final class PlatformCatalog {
                     var result = data.getJSONObject("data");
                     if (result.optInt("numResults", -1) == 0) return tracks;
                     rows = result.getJSONArray("result");
+                    rows = musicVideos(rows);
                 } else throw new IOException("备用目录暂不可用");
                 for (int i = 0; i < rows.length() && tracks.size() < count; i++) {
                     var row = rows.optJSONObject(i);
@@ -97,6 +130,23 @@ final class PlatformCatalog {
             throw new IOException("备用目录格式异常", error);
         }
         return tracks;
+    }
+
+    private static JSONArray musicVideos(JSONArray rows) {
+        JSONArray grouped = new JSONArray();
+        boolean combined = false;
+        for (int i = 0; i < rows.length(); i++) {
+            var group = rows.optJSONObject(i);
+            if (group == null || !group.has("result_type")) continue;
+            combined = true;
+            if (!"video".equals(group.optString("result_type"))) continue;
+            var videos = group.optJSONArray("data");
+            for (int j = 0; videos != null && j < videos.length(); j++) {
+                var video = videos.optJSONObject(j);
+                if (video != null && MUSIC_SECTIONS.contains(video.optString("typename"))) grouped.put(video);
+            }
+        }
+        return combined ? grouped : rows;
     }
 
     private static void videos(String body, List<MusicApi.Track> tracks, int count) throws JSONException, IOException {

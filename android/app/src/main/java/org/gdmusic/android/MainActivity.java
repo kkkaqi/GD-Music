@@ -2,7 +2,10 @@ package org.gdmusic.android;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -206,7 +209,7 @@ public final class MainActivity extends Activity {
         borderAccent = getColor(R.color.border_accent);
         source = MusicSource.fromId(getPreferences(MODE_PRIVATE).getString("musicSource", ""),
                 MusicSource.NETEASE);
-        if (!MusicSource.ACTIVE.contains(source)) source = MusicSource.KUGOU;
+        if (!MusicSource.ONLINE.contains(source)) source = MusicSource.KUGOU;
         quality = Quality.fromCode(getPreferences(MODE_PRIVATE).getString("quality", ""));
         loadSearchHistory();
         buildScreen();
@@ -1403,10 +1406,10 @@ public final class MainActivity extends Activity {
     }
 
     private void selectSource() {
-        MusicSource[] sources = MusicSource.ACTIVE.toArray(new MusicSource[0]);
+        MusicSource[] sources = MusicSource.ONLINE.toArray(new MusicSource[0]);
         String[] labels = new String[sources.length];
         for (int i = 0; i < sources.length; i++) labels[i] = sources[i].label;
-        showOptionSheet("选择音源", labels, null, MusicSource.ACTIVE.indexOf(source), index -> {
+        showOptionSheet("选择音源", labels, null, MusicSource.ONLINE.indexOf(source), index -> {
             if (source == sources[index]) return;
             source = sources[index];
             getPreferences(MODE_PRIVATE).edit().putString("musicSource", source.id).apply();
@@ -1527,20 +1530,25 @@ public final class MainActivity extends Activity {
     private void showSongActions(MusicApi.Track track) {
         String key = FavoriteLibrary.key(track.source(), track.id());
         var entry = FavoriteLibrary.get(this, key);
-        if (entry == null) {
-            showOptionSheet(track.title(), new String[]{"加入我的喜欢"}, null, -1, index -> toggleFavorite(track));
-            return;
-        }
+        String page = PlatformCatalog.platformPage(track.source(), track.id());
         List<String> actions = new ArrayList<>();
-        actions.add("移出我的喜欢");
+        actions.add(entry == null ? "加入我的喜欢" : "移出我的喜欢");
         WorkInfo job = downloads.get(key);
-        boolean canRetry = !track.restricted() && !track.source().streamOnly()
+        boolean canRetry = entry != null && !track.restricted() && !track.source().streamOnly()
                 && FavoriteLibrary.localFile(this, key, entry.quality()).length() == 0
                 && (job == null || job.getState() != WorkInfo.State.RUNNING);
         if (canRetry) actions.add("重试下载");
+        if (!page.isEmpty()) actions.add("在原平台打开");
         showOptionSheet(track.title(), actions.toArray(new String[0]), null, -1, index -> {
             if (index == 0) toggleFavorite(track);
             else if (index == 1 && canRetry) FavoriteLibrary.retry(this, track, entry.quality());
+            else if (!page.isEmpty()) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page)));
+                } catch (ActivityNotFoundException error) {
+                    Toast.makeText(this, "没有可用的浏览器或音乐应用", Toast.LENGTH_SHORT).show();
+                }
+            }
         });
     }
 

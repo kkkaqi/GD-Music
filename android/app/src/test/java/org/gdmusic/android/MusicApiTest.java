@@ -66,12 +66,96 @@ public class MusicApiTest {
     }
 
     @Test
-    public void oldSourcesRemainReadableButAreNotUsedForNewSearches() {
+    public void oldSourcesKeepDownloadPolicyAndOnlyJooxReturnsToSearch() {
         for (String id : List.of("kuwo", "tencent", "joox")) {
             MusicSource legacy = MusicSource.fromId(id, null);
             assertEquals(id, legacy.id);
             org.junit.Assert.assertFalse(MusicSource.ACTIVE.contains(legacy));
+            assertEquals(id.equals("joox"), MusicSource.ONLINE.contains(legacy));
         }
+    }
+
+    @Test
+    public void onlineSearchCoverAndLyricsUsePublicIds() throws Exception {
+        for (MusicSource source : List.of(MusicSource.NETEASE, MusicSource.JOOX, MusicSource.BILIBILI)) {
+            var calls = new java.util.ArrayList<String>();
+            MusicApi api = new MusicApi(() -> 0, (ctx, query, value, publicApi) -> {
+                org.junit.Assert.assertTrue(publicApi);
+                org.junit.Assert.assertTrue(query.contains("&source=" + source.id + "&"));
+                calls.add(query.split("&")[0] + ":" + value);
+                if (query.startsWith("types=search")) return new WebsiteApi.Response(200,
+                        "[{\"id\":\"track\",\"name\":\"song\",\"pic_id\":\"art\",\"lyric_id\":\"words\"}]");
+                if (query.startsWith("types=pic")) return new WebsiteApi.Response(200, "{\"url\":\"https://example.org/art\"}");
+                return new WebsiteApi.Response(200, "{\"lyric\":\"[00:01.00]test\"}");
+            });
+            var song = api.search(null, source, "song").get(0);
+            assertEquals("https://example.org/art", api.coverUrl(null, song).toString());
+            assertEquals(1, api.lyrics(null, song).size());
+            assertEquals(List.of("types=search:song", "types=pic:art", "types=lyric:words"), calls);
+        }
+    }
+
+    @Test
+    public void publicJsonErrorsAreNotEmptyLinks() {
+        for (int status : List.of(429, 503, 521)) {
+            var attempts = new java.util.ArrayList<String>();
+            MusicApi api = new MusicApi(() -> 0, (ctx, query, value, publicApi) -> {
+                attempts.add(value);
+                return new WebsiteApi.Response(200, "{\"code\":" + status + "}");
+            });
+            var error = assertThrows(IOException.class, () ->
+                    api.playbackUrl(null, MusicSource.JOOX, "legacy", "track", Quality.STANDARD));
+            org.junit.Assert.assertTrue(error.getMessage().contains(status == 429 ? "限流" : String.valueOf(status)));
+            assertEquals(List.of("track"), attempts);
+        }
+    }
+
+    @Test
+    public void publicPlaybackPrefersTrackIdAndKeepsDownloadsOnOriginalRoute() throws Exception {
+        for (MusicSource source : List.of(MusicSource.NETEASE, MusicSource.JOOX, MusicSource.BILIBILI)) {
+            var calls = new java.util.ArrayList<String>();
+            MusicApi api = new MusicApi(() -> 0, (ctx, query, value, publicApi) -> {
+                calls.add(publicApi + ":" + value);
+                return new WebsiteApi.Response(200, "{\"url\":\"https://example.org/song.mp3\"}");
+            });
+            api.playbackUrl(null, source, "legacy", "track", Quality.HI_RES);
+            api.playbackUrl(null, source, "legacy", "track", Quality.HI_RES);
+            api.audioUrl(null, source, "legacy", "track", Quality.HI_RES);
+            assertEquals(List.of("true:track", (source == MusicSource.NETEASE) + ":legacy"), calls);
+        }
+    }
+
+    @Test
+    public void publicUrlFallsBackOnlyOnEmptyResultAndDoesNotShareWebsiteCache() throws Exception {
+        var calls = new java.util.ArrayList<String>();
+        MusicApi api = new MusicApi(() -> 0, (ctx, query, value, publicApi) -> {
+            calls.add(publicApi + ":" + value);
+            if ("busy".equals(value)) return new WebsiteApi.Response(521, "");
+            return new WebsiteApi.Response(200, "new".equals(value) ? "{\"url\":\"\"}"
+                    : "{\"url\":\"https://example.org/song.mp3\"}");
+        });
+        api.playbackUrl(null, MusicSource.JOOX, "old", "new", Quality.STANDARD);
+        api.audioUrl(null, MusicSource.JOOX, "old", "new", Quality.STANDARD);
+        assertThrows(IOException.class, () -> api.playbackUrl(null, MusicSource.JOOX, "old", "busy", Quality.STANDARD));
+        api.playbackUrl(null, MusicSource.YTMUSIC, "media", "other", Quality.STANDARD);
+        assertEquals(List.of("true:new", "true:old", "false:old", "true:busy", "false:media"), calls);
+    }
+
+    @Test
+    public void publicLimitsUseRollingWindowsAndCacheHitsSpendNoQuota() throws Exception {
+        long[] now = {0};
+        MusicApi api = new MusicApi(() -> now[0], (ctx, query, value, publicApi) ->
+                new WebsiteApi.Response(200, "{\"url\":\"https://example.org/test\"}"));
+        for (int i = 0; i < 5; i++) api.playbackUrl(null, MusicSource.NETEASE, "x", "t"+i, Quality.STANDARD);
+        api.playbackUrl(null, MusicSource.NETEASE, "x", "t0", Quality.STANDARD);
+        now[0] = 9_999;
+        assertThrows(IOException.class, () -> api.playbackUrl(null, MusicSource.JOOX, "y", "six", Quality.STANDARD));
+        now[0] = 10_000;
+        for (int i = 5; i < 10; i++) api.playbackUrl(null, MusicSource.JOOX, "x", "t"+i, Quality.STANDARD);
+        now[0] = 59_999;
+        assertThrows(IOException.class, () -> api.playbackUrl(null, MusicSource.BILIBILI, "z", "eleven", Quality.STANDARD));
+        now[0] = 60_000;
+        api.playbackUrl(null, MusicSource.BILIBILI, "z", "eleven", Quality.STANDARD);
     }
 
     @Test

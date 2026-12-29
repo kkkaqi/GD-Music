@@ -45,20 +45,26 @@ function parseTracks(source, text) {
   if (source === 'bilibili' && data.code === 0) {
     const { parse } = require('node-html-parser');
     if (data.data?.numResults === 0) return [];
-    return data.data.result.map(s => ({
+    const rows = data.data.result;
+    const groups = rows.filter(r => r?.result_type === 'video');
+    const videos = rows.some(r => r?.result_type) ? groups.flatMap(g => g.data || [])
+      .filter(v => musicSections.has(v.typename)) : rows;
+    return videos.filter(s => s?.bvid).map(s => ({
       id: s.bvid, name: parse(s.title || '').text, artist: s.author, access: Number(s.is_pay) ? '付费' : '',
     }));
+  }
+  if (source === 'bilibili' && data.code === -412) {
+    throw Object.assign(Error('B 站分区查询暂不可用'), { status: 412 });
   }
   throw Error('备用目录暂不可用');
 }
 
-async function search({ source, name, count }) {
-  const [catalog, url] = catalogs[source];
-  if (source === 'qobuz' && /^\.{1,2}$/.test(name)) return [];
-  const res = await fetch(url(encodeURIComponent(name)), {
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!res.ok) throw Error(catalog + '不可用（HTTP ' + res.status + '）');
+// 综合搜索也会返回广告、用户及非音乐视频，只保留明确属于音乐分区的条目。
+const musicSections = new Set(['原创音乐','翻唱','演奏','音乐现场','音乐综合','MV','音乐教学','电音','VOCALOID·UTAU','虚拟歌手']);
+
+async function readCatalog(source, url, signal) {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw Object.assign(Error(catalogs[source][0] + '不可用（HTTP ' + res.status + '）'), { status: res.status });
   const chunks = [];
   let size = 0;
   for await (const chunk of res.body) {
@@ -66,7 +72,24 @@ async function search({ source, name, count }) {
     if (size > 4 * 1024 * 1024) throw Error('目录响应过大');
     chunks.push(chunk);
   }
-  const tracks = parseTracks(source, Buffer.concat(chunks).toString('utf8'));
+  return parseTracks(source, Buffer.concat(chunks).toString('utf8'));
+}
+
+async function search({ source, name, count }) {
+  const [catalog, url] = catalogs[source];
+  if (source === 'qobuz' && /^\.{1,2}$/.test(name)) return [];
+  const q = encodeURIComponent(name);
+  const signal = AbortSignal.timeout(12000);
+  let tracks;
+  try {
+    tracks = await readCatalog(source, url(q), signal);
+  } catch (error) {
+    if (source !== 'bilibili' || error.status !== 412) throw error;
+    tracks = [];
+  }
+  if (source === 'bilibili' && !tracks.length) {
+    tracks = await readCatalog(source, 'https://api.bilibili.com/x/web-interface/search/all/v2?keyword=' + q + '&page=1', signal);
+  }
   return tracks.filter(t => t.id && t.name?.trim()).slice(0, Math.min(20, Math.max(1, Number(count) || 20)))
     .map(t => ({ ...t, catalog }));
 }

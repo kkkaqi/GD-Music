@@ -2,6 +2,7 @@
   { "value": "netease", "label": "网易云", "open": true, "album": true, "pageSize": 20, "download": true },
   { "value": "kugou", "label": "酷狗音乐", "open": true, "album": false, "pageSize": 20, "download": true, "direct": true },
   { "value": "migu", "label": "咪咕音乐", "open": true, "album": false, "pageSize": 20, "download": true, "direct": true },
+  { "value": "joox", "label": "JOOX", "open": true, "album": true, "pageSize": 30, "download": true },
   { "value": "streetvoice", "label": "街声（仅在线播放）", "open": true, "album": false, "pageSize": 10, "download": false, "direct": true },
   { "value": "audius", "label": "Audius（仅在线播放）", "open": true, "album": false, "pageSize": 20, "download": false, "direct": true },
   { "value": "tidal", "label": "TIDAL", "open": true, "album": true, "pageSize": 20, "download": true },

@@ -26,13 +26,13 @@ test('街声按歌曲去重并获取 HLS 清单，Audius 只接入公开播放',
   assert.equal((await api.trackUrl(songs[0])).url, 'https://api.audius.co/v1/tracks/a/stream');
 });
 
-test('旧音源只迁移搜索偏好，收藏和队列仍可查找原缓存', async () => {
+test('保留 JOOX 偏好，停用音源只迁移搜索偏好，收藏和队列仍可查找原缓存', async () => {
   for (const source of ['tencent', 'kuwo', 'joox']) {
     const { a, bridge } = setup();
     const old = { ...track, source };
     bridge.state.load = async () => ok({ source, favorites: [old], queue: [old] });
     await a.loadState();
-    assert.equal(a.S.source, 'kugou');
+    assert.equal(a.S.source, source === 'joox' ? 'joox' : 'kugou');
     assert.equal(a.S.favorites[0].source, source);
     assert.equal(a.S.queue[0].source, source);
   }

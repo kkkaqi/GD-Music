@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import java.util.function.UnaryOperator;
 
 final class MusicApi {
@@ -41,8 +42,25 @@ final class MusicApi {
     private static final class Site {
         static final WebsiteApi CLIENT = new WebsiteApi();
     }
+    interface Transport {
+        WebsiteApi.Response request(Context context, String query, String value, boolean usePublic) throws IOException;
+    }
+    private final LongSupplier clock;
+    private final Transport transport;
+
+    private MusicApi() {
+        this(android.os.SystemClock::elapsedRealtime, (context, query, value, usePublic) -> usePublic
+                ? get(API + "?" + query, java.util.Collections.emptyMap())
+                : Site.CLIENT.request(context, query, value));
+    }
+
+    MusicApi(LongSupplier clock, Transport transport) {
+        this.clock = clock;
+        this.transport = transport;
+    }
     private final Map<String, Cached> cache = new LinkedHashMap<>();
     private final ArrayDeque<Long> requests = new ArrayDeque<>();
+    private final ArrayDeque<Long> publicRequests = new ArrayDeque<>();
     private long blockedUntil;
 
     List<Track> search(Context context, MusicSource source, String name) throws IOException {
@@ -68,14 +86,20 @@ final class MusicApi {
         if (!matches.isEmpty()) return matches;
         if (Thread.currentThread().isInterrupted()) throw new IOException("搜索已取消");
         // 只为界面查询其他平台，保留其真实音源和 ID，不改变自动匹配的候选范围。
-        MusicSource other = source == MusicSource.MIGU ? MusicSource.KUGOU : MusicSource.MIGU;
-        try {
-            var alternatives = DirectMusic.search(other, name, 20);
-            if (!alternatives.isEmpty()) return alternatives;
-        } catch (IOException alternateFailure) {
-            if (failure == null) throw alternateFailure;
-            failure.addSuppressed(alternateFailure);
+        List<Track> restricted = java.util.Collections.emptyList();
+        for (MusicSource other : source.searchBackups()) {
+            if (other == source) continue;
+            if (Thread.currentThread().isInterrupted()) throw new IOException("搜索已取消");
+            try {
+                var alternatives = search(context, other, name, 20);
+                for (var track : alternatives) if (!track.restricted()) return alternatives;
+                if (restricted.isEmpty()) restricted = alternatives;
+            } catch (IOException alternateFailure) {
+                if (failure == null) failure = alternateFailure;
+                else failure.addSuppressed(alternateFailure);
+            }
         }
+        if (!restricted.isEmpty()) return restricted;
         if (failure != null) throw failure;
         return java.util.Collections.emptyList();
     }
@@ -111,12 +135,25 @@ final class MusicApi {
     }
 
     String audioUrl(Context context, MusicSource source, String id, String originalId, Quality quality) throws IOException {
+        // 收藏下载继续使用原通道和原来的 ID 顺序。
+        return audioUrl(context, source, id, originalId, quality, source == MusicSource.NETEASE);
+    }
+
+    String playbackUrl(Context context, MusicSource source, String playbackId, String trackId, Quality quality) throws IOException {
+        if (source.publicApi() && trackId != null && !trackId.isEmpty()) {
+            return audioUrl(context, source, trackId, playbackId, quality, true);
+        }
+        return audioUrl(context, source, playbackId, trackId, quality, source.publicApi());
+    }
+
+    private String audioUrl(Context context, MusicSource source, String id, String originalId,
+                            Quality quality, boolean usePublic) throws IOException {
         if (source.direct()) return DirectMusic.audio(source, id);
         try {
-            return resolveAudio(context, source, id, quality);
+            return resolveAudio(context, source, id, quality, usePublic);
         } catch (NoAudio error) {
-            if (originalId == null || originalId.equals(id)) throw error;
-            return resolveAudio(context, source, originalId, quality);
+            if (originalId == null || originalId.isEmpty() || originalId.equals(id)) throw error;
+            return resolveAudio(context, source, originalId, quality, usePublic);
         }
     }
 
@@ -147,10 +184,10 @@ final class MusicApi {
         }
     }
 
-    private String resolveAudio(Context context, MusicSource source, String id, Quality quality) throws IOException {
+    private String resolveAudio(Context context, MusicSource source, String id, Quality quality, boolean usePublic) throws IOException {
         String query = audioQuery(source, id, quality);
         try {
-            return parseAudioUrl(request(context, source, query, id, 10 * 60_000L));
+            return parseAudioUrl(request(context, query, id, 10 * 60_000L, usePublic));
         } catch (IOException error) {
             invalidateAudio(source, id, quality);
             throw error;
@@ -158,7 +195,9 @@ final class MusicApi {
     }
 
     synchronized void invalidateAudio(MusicSource source, String id, Quality quality) {
-        cache.remove(audioQuery(source, id, quality));
+        String query = audioQuery(source, id, quality);
+        cache.remove("public:" + query);
+        cache.remove("website:" + query);
     }
 
     private static String audioQuery(MusicSource source, String id, Quality quality) {
@@ -218,30 +257,53 @@ final class MusicApi {
     }
 
     private String request(Context context, MusicSource source, String query, String value, long ttl) throws IOException {
+        return request(context, query, value, ttl, source.publicApi());
+    }
+
+    private static boolean withinPublicLimit(ArrayDeque<Long> times, long now) {
+        while (!times.isEmpty() && times.peekFirst() <= now - 60_000L) times.removeFirst();
+        if (times.size() >= 10) return false;
+        int recent = 0;
+        for (long stamp : times) if (stamp > now - 10_000L && ++recent >= 5) return false;
+        return true;
+    }
+
+    private String request(Context context, String query, String value, long ttl, boolean usePublic) throws IOException {
+        String key = (usePublic ? "public:" : "website:") + query;
         synchronized (this) {
-            long now = android.os.SystemClock.elapsedRealtime();
-            Cached hit = cache.get(query);
+            long now = clock.getAsLong();
+            Cached hit = cache.get(key);
             if (hit != null && hit.expiresAt() > now) return hit.body();
             while (!requests.isEmpty() && requests.peekFirst() <= now - RATE_WINDOW) requests.removeFirst();
-            if (now < blockedUntil || requests.size() >= 48) {
+            if (now < blockedUntil || requests.size() >= 48 || (usePublic && !withinPublicLimit(publicRequests, now))) {
                 throw new IOException("音源请求过于频繁，请稍后重试");
             }
             requests.addLast(now);
+            if (usePublic) publicRequests.addLast(now);
         }
-        WebsiteApi.Response response = source == MusicSource.NETEASE
-                ? get(API + "?" + query, java.util.Collections.emptyMap()) : Site.CLIENT.request(context, query, value);
+        WebsiteApi.Response response = transport.request(context, query, value, usePublic);
         int status = response.status();
+        String body = response.body();
+        if (usePublic && status == 200 && body.trim().startsWith("{")) {
+            try {
+                int code = new JSONObject(body).optInt("code", 200);
+                if (code >= 400) status = code;
+            } catch (JSONException error) {
+                throw new IOException("GD 接口返回内容无法解析", error);
+            }
+        }
         if (status == 429) {
             synchronized (this) {
-                blockedUntil = android.os.SystemClock.elapsedRealtime() + RATE_WINDOW;
+                blockedUntil = clock.getAsLong() + RATE_WINDOW;
             }
             throw new IOException("音源暂时限流，请稍后重试");
         }
+        if (status == 503) throw new IOException("GD 服务器繁忙（503），请稍后重试");
+        if (status == 521) throw new IOException("GD 服务器过载（521），请稍后重试");
         if (status != 200) throw new IOException("音源暂不可用（" + status + "）");
-        String body = response.body();
         synchronized (this) {
             if (cache.size() >= 100) cache.remove(cache.keySet().iterator().next());
-            cache.put(query, new Cached(body, android.os.SystemClock.elapsedRealtime() + ttl));
+            cache.put(key, new Cached(body, clock.getAsLong() + ttl));
         }
         return body;
     }

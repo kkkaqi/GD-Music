@@ -34,9 +34,9 @@ test('音质菜单提供官网全部五档，旧999仍代表24bit无损', async 
   assert.match(a.QUALITIES.find(q => q.value === '999').label, /24bit/);
 });
 
-test('选择器展示七个 GD 音源和四个直连音源，保留 Embeat 播放限制', () => {
+test('选择器展示八个 GD 音源和四个直连音源，保留 Embeat 播放限制', () => {
   const { a } = setup();
-  assert.deepEqual(Array.from(a.SOURCES, s => s.value), ['netease', 'kugou', 'migu', 'streetvoice', 'audius', 'tidal', 'qobuz', 'bilibili', 'apple', 'ytmusic', 'embeat']);
+  assert.deepEqual(Array.from(a.SOURCES, s => s.value), ['netease', 'kugou', 'migu', 'joox', 'streetvoice', 'audius', 'tidal', 'qobuz', 'bilibili', 'apple', 'ytmusic', 'embeat']);
   assert.ok(a.SOURCES.every(s => s.open));
   assert.match(a.SOURCES.find(s => s.value === 'embeat').label, /仅在线播放/);
 });

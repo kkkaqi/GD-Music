@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import Icon from './Icon.vue';
-import { S, ui, SOURCES, keyOf, pad, isLiked, toggleLike, createPlaylist, addToPlaylist, removeFromPlaylist, runSearch } from '../store';
+import { S, ui, SOURCES, keyOf, pad, isLiked, toggleLike, createPlaylist, addToPlaylist, removeFromPlaylist, runSearch, platformPage } from '../store';
 import { openMenu, promptText, toast } from '../ui';
 import { Api } from '../api';
 import { enqueue, playNextAndGo, loadAndPlay, isCurrent } from '../player';
@@ -83,10 +83,15 @@ function rowMenu(e, track) {
   e.stopPropagation();
   const x = e.clientX;
   const y = e.clientY;
+  const page = platformPage(track);
   const items = [
     { label: '立即播放', icon: 'play', action: () => playNow(track) },
     { label: '下一首播放', icon: 'next', action: () => enqueue(track, true) },
     { label: '加入播放队列', icon: 'list', action: () => enqueue(track, false) },
+    ...(page ? [{ label: '在原平台打开', icon: 'play', action: async () => {
+      const result = await Api.app.openExternal(page);
+      if (!result.ok) toast('打开原平台失败', 'err');
+    } }] : []),
     { separator: true },
     {
       label: isLiked(track) ? '取消喜欢' : '喜欢',

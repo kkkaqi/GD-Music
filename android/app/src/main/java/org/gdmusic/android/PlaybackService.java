@@ -50,7 +50,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             try {
                 if (track.getQueryParameter("access") != null) throw new MusicApi.NoAudio();
-                String url = MusicApi.INSTANCE.audioUrl(this, source, id, originalId, quality);
+                String url = MusicApi.INSTANCE.playbackUrl(this, source, id, originalId, quality);
                 return spec.withUri(Uri.parse(url));
             } catch (IOException error) {
                 if (downloaded != null) return spec.withUri(Uri.fromFile(downloaded));

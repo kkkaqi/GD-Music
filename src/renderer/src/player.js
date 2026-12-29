@@ -49,6 +49,16 @@ function scheduleErrorSkip(token, delay) {
   }, delay);
 }
 
+// 只清理视频目录常见的展示后缀，保留 Live、翻唱和混音等版本信息。
+function recordingForMatch(track) {
+  if (track.source !== 'ytmusic' || !track.artist?.[0]) return track;
+  const artist = track.artist[0].replace(/\s+-\s+Topic$/i, '').trim();
+  let name = track.name.replace(/\s*[(\[](?:official (?:music )?(?:video|audio)|official mv)[)\]]$/i, '').trim();
+  const pair = name.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (pair && pair[1].toLowerCase() === artist.toLowerCase()) name = pair[2];
+  return { ...track, name, artist: [artist, ...track.artist.slice(1)] };
+}
+
 function sameRecording(a, b) {
   const clean = (s) => String(s || '').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
   const artists = new Set((a.artist || []).map(clean).filter(Boolean));
@@ -133,16 +143,25 @@ async function loadLyrics(track, token) {
 
 /** 当前源拿不到播放地址时，用「歌名+歌手」去其他开放源找同曲目替补 */
 async function tryAltSources(context) {
-  const { original: track, token } = context;
+  const { original, token } = context;
+  const track = recordingForMatch(original);
+  if (!track.artist?.[0]) return false;
   const query = `${track.name} ${track.artist[0] || ''}`.trim();
   const alts = SOURCES.filter((s) => s.open && s.value !== track.source);
+  // 网页端不可用时优先尝试独立接口，避免连着等待多个相同的网页请求。
+  if (track.catalog || ['tidal', 'qobuz', 'apple', 'ytmusic', 'embeat'].includes(track.source)) {
+    const preferred = ['kugou', 'migu', 'netease', 'joox', 'bilibili'];
+    const rank = s => preferred.includes(s.value) ? preferred.indexOf(s.value) : preferred.length;
+    alts.sort((a, b) => rank(a) - rank(b));
+  }
   for (const alt of alts) {
     if (context.triedSources.has(alt.value)) continue;
     context.triedSources.add(alt.value);
     try {
       const list = await Api.search({ source: alt.value, name: query, count: 5 });
       if (token !== playToken) return false;
-      const cand = (list || []).find((t) => !t.access && sameRecording(track, t));
+      const cand = (list || []).find((t) => t.source === alt.value && !t.access
+        && sameRecording(track, recordingForMatch(t)));
       if (!cand) continue;
       await loadTrackSource(cand, context);
       if (token !== playToken) return false;

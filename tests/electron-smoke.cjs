@@ -112,7 +112,7 @@ app.whenReady().then(async () => {
     const js = code => wc.executeJavaScript(code);
     assert.equal(await js("document.querySelector('select[title=音乐源] option[value=ytmusic]').textContent.includes('未开放')"), false);
     assert.deepEqual(await js("Array.from(document.querySelectorAll('select[title=音乐源] option'), o=>o.value)"),
-      ['netease','kugou','migu','streetvoice','audius','tidal','qobuz','bilibili','apple','ytmusic','embeat']);
+      ['netease','kugou','migu','joox','streetvoice','audius','tidal','qobuz','bilibili','apple','ytmusic','embeat']);
     assert.equal(await js("document.querySelector('select[title=音乐源]').textContent.includes('未开放')"), false);
     checks.push('GD and direct sources available in selector');
     const waitFor = async expression => {

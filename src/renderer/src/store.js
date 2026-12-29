@@ -8,6 +8,17 @@ import musicSources from '../../shared/music-sources.json';
 
 export const SOURCES = musicSources;
 
+// 用受信任的平台域名和曲目 ID 构造页面地址，禁止把目录返回的任意链接交给系统。
+export function platformPage({ source, id }) {
+  if (source === 'ytmusic' && /^[\w-]{11}$/.test(id)) return 'https://music.youtube.com/watch?v=' + id;
+  if (source === 'bilibili' && /^BV[a-zA-Z0-9]{10}$/.test(id)) return 'https://www.bilibili.com/video/' + id;
+  if (!/^\d+$/.test(id)) return '';
+  if (source === 'tidal') return 'https://tidal.com/browse/track/' + id;
+  if (source === 'qobuz') return 'https://open.qobuz.com/track/' + id;
+  if (source === 'apple') return 'https://music.apple.com/hk/song/' + id;
+  return '';
+}
+
 export { default as QUALITIES } from '../../shared/qualities.json';
 
 export const CURATED = [
@@ -599,15 +610,28 @@ export async function runSearch(q, { append = false, album = ui.search.album } =
       tracks = localResults(ui.search.source, query);
       // 仅用户主动搜索可推荐其他平台。播放器的同曲匹配继续严格限定原平台。
       if (!tracks.length && sourceConfig) {
-        const other = sourceConfig.value === 'migu' ? 'kugou' : 'migu';
-        try {
-          tracks = await Api.search({ source: other, name: query, count: 20, pages: 1, album: false });
-        } catch (err) {
-          if (seq !== searchSeq) return;
-          ui.search.error = [ui.search.error || '当前音源无结果', '其他音源查询失败：' + err.message].join(' · ');
+        const backups = ['tidal', 'qobuz'].includes(sourceConfig.value)
+          ? ['joox', 'kugou', 'migu'] : ['migu', 'kugou', 'joox'];
+        let failure;
+        for (const other of backups) {
+          if (other === sourceConfig.value) continue;
+          try {
+            const rows = await Api.search({ source: other, name: query, count: 20, pages: 1, album: false });
+            if (seq !== searchSeq) return;
+            if (!rows.length) continue;
+            const available = rows.some(row => !row.access);
+            if (!tracks.length || available) {
+              tracks = rows;
+              ui.search.alternate = other;
+            }
+            if (available) break;
+          } catch (err) {
+            if (seq !== searchSeq) return;
+            failure = err;
+          }
         }
-        if (seq !== searchSeq) return;
-        if (tracks.length) ui.search.alternate = other;
+        if (!tracks.length && failure) ui.search.error = [ui.search.error || '当前音源无结果',
+          '其他音源查询失败：' + failure.message].join(' · ');
       }
     }
     ui.search.page = page;
@@ -651,5 +675,5 @@ export function toggleAlbum() {
 export async function refreshQuota() {
   const q = await Api.quota();
   if (!q) return;
-  ui.quotaText = `本窗口已用 ${q.used}/${q.max} 次请求（5 分钟滚动限额）`;
+  ui.quotaText = `最近 ${q.windowMinutes} 分钟已用 ${q.used}/${q.max} 次请求`;
 }

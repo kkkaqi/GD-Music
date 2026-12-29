@@ -7,6 +7,39 @@ import java.util.List;
 import org.junit.Test;
 
 public class PlatformCatalogTest {
+    @Test public void combinedBiliResultsOnlyKeepMusicVideos() throws Exception {
+        var rows = PlatformCatalog.parse(MusicSource.BILIBILI, """
+                {"code":0,"data":{"result":[{"result_type":"user"},{"result_type":"video","data":[
+                  {"title":"广告","bvid":"","typename":"演奏"},
+                  {"title":"游戏","bvid":"BV2","typename":"游戏"},
+                  {"title":"<em>曲目</em>","bvid":"BV3","typename":"演奏","is_pay":1}
+                ]}]}}
+                """, 20);
+        assertEquals(1, rows.size());
+        assertEquals("曲目", rows.get(0).title());
+        assertTrue(rows.get(0).restricted());
+    }
+
+    @Test public void originalPlatformLinksValidateIds() {
+        assertEquals("", PlatformCatalog.platformPage(MusicSource.APPLE, "4?url=abc"));
+        assertEquals("", PlatformCatalog.platformPage(MusicSource.EMBEAT, "4"));
+        assertEquals("https://music.youtube.com/watch?v=ab-cd_12345",
+                PlatformCatalog.platformPage(MusicSource.YTMUSIC, "ab-cd_12345"));
+        assertEquals("https://open.qobuz.com/track/123", PlatformCatalog.platformPage(MusicSource.QOBUZ, "123"));
+    }
+
+    @Test public void alternatePlaybackKeepsVersionAndDoesNotMutateVideo() {
+        var video = new MusicApi.Track(MusicSource.YTMUSIC, "x", "x", "x",
+                "Artist - Song (Live) [Official Video]", "Artist - Topic", "");
+        var match = TrackMatch.forPlayback(video);
+        assertEquals("Song (Live)", match.title());
+        assertEquals("Artist", match.artist());
+        assertEquals("Artist - Topic", video.artist());
+        assertEquals(MusicSource.JOOX, MusicSource.TIDAL.searchBackups().get(0));
+        assertEquals(MusicSource.KUGOU, MusicSource.EMBEAT.playbackBackups().get(0));
+        assertEquals(MusicSource.ONLINE.size(), new java.util.HashSet<>(MusicSource.APPLE.playbackBackups()).size());
+    }
+
     @Test public void vipMetadataIsSearchableButNotEligibleForAutoMatch() throws Exception {
         var gd = MusicApi.parseTracks(MusicSource.NETEASE, """
                 [{"id":"42","url_id":"stream","name":"单曲","artist":["甲"],"fee":1}]

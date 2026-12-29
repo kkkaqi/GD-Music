@@ -41,8 +41,12 @@ final class WebsiteApi {
     private boolean ready;
     private volatile long unavailableUntil;
 
+    static final class Unavailable extends IOException {
+        Unavailable() { super("GD 网页暂不可用"); }
+    }
+
     Response request(Context context, String query, String value) throws IOException {
-        if (android.os.SystemClock.elapsedRealtime() < unavailableUntil) throw new IOException("GD 网页暂不可用");
+        if (android.os.SystemClock.elapsedRealtime() < unavailableUntil) throw new Unavailable();
         try {
             serial.lockInterruptibly();
         } catch (InterruptedException error) {
@@ -52,6 +56,7 @@ final class WebsiteApi {
         Request request = new Request(query, value, Uri.parse(ORIGIN + "/api.php?" + query),
                 new AtomicBoolean(), new CompletableFuture<>());
         try {
+            if (android.os.SystemClock.elapsedRealtime() < unavailableUntil) throw new Unavailable();
             main.post(() -> begin(context.getApplicationContext(), request));
             return request.answer().get(27, TimeUnit.SECONDS);
         } catch (InterruptedException error) {
@@ -177,7 +182,7 @@ final class WebsiteApi {
                 int status = result.getInt("status");
                 if (status == -1) {
                     unavailableUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
-                    fail(new IOException("GD 网页暂不可用"));
+                    fail(new Unavailable());
                     return;
                 }
                 if (status == 0) {

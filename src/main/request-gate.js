@@ -39,9 +39,11 @@ class RequestGate {
     this.trim();
     const now = this.now();
     const max = background ? BACKGROUND_MAX : MAX;
-    const budgetWait = this.stamps.length >= max ? this.stamps[this.stamps.length - max] + WINDOW_MS + 80 - now : 0;
+    const waitFor = (limit, window) => this.stamps.length >= limit
+      ? this.stamps[this.stamps.length - limit] + window + 80 - now : 0;
     const gapWait = this.stamps.length ? this.stamps.at(-1) + GAP_MS - now : 0;
-    return Math.max(0, budgetWait, gapWait, this.cooldownUntil - now);
+    return Math.max(0, waitFor(5, 10000), waitFor(10, 60000), waitFor(max, WINDOW_MS),
+      gapWait, this.cooldownUntil - now);
   }
   async acquire({ background = false, onWait = () => {} } = {}) {
     for (;;) {
