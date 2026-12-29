@@ -305,8 +305,17 @@ for (const [channel, action] of [
   });
 }
 ipcMain.handle('api:url', wrap((params) => params.source === 'local' ? localMusic.resolve(params.id) : audioCache.resolve(params)));
-ipcMain.handle('audio:status', wrap(async () => audioCache.status()));
-ipcMain.handle('audio:retry', wrap(async () => { audioCache.retry(); return audioCache.status(); }));
+const downloadStatus = () => ({ ...audioCache.status(), website: websiteApi.verificationState });
+handleMain('audio:status', downloadStatus);
+handleMain('audio:retry', () => { audioCache.retry(); return downloadStatus(); });
+
+async function verifyWebsite() {
+  if (!await websiteApi.verify(win)) return false;
+  api.websiteVerified();
+  audioCache.resumeAfterVerification();
+  return true;
+}
+handleMain('audio:verify', verifyWebsite);
 ipcMain.handle('audio:folder', wrap(async () => {
   const error = await shell.openPath(audioCache.folders.open());
   if (error) throw Error('无法打开音乐目录，' + error);
@@ -442,22 +451,28 @@ ipcMain.handle(
   })
 );
 
-ipcMain.handle(
-  'file:download-track',
-  wrap(async ({ source, id, url_id, br = '320', name = 'track', artist = '', access }) => {
-    const meta = await audioCache.ensure({ source, id, url_id, br, name, artist, access });
-    const ext = meta.ext;
-    const base = audioName({ name, artist });
-    const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      title: '下载歌曲',
-      defaultPath: `${base}.${ext}`,
-      filters: [{ name: '音频文件', extensions: [ext] }],
-    });
-    if (canceled || !filePath) return { saved: false };
-    if (path.resolve(filePath) !== path.resolve(meta.file)) fs.copyFileSync(meta.file, filePath);
-    return { saved: true, filePath };
-  })
-);
+handleMain('file:download-track', async ({ source, id, url_id, br = '320', name = 'track', artist = '', access }) => {
+  const track = { source, id, url_id, br, name, artist, access };
+  let meta;
+  try {
+    meta = await audioCache.ensure(track);
+  } catch (err) {
+    if (err.code !== 'GD_VERIFICATION_REQUIRED') throw err;
+    // 手动下载是用户发起的操作。若再次收到验证页，交由用户决定何时重试。
+    if (!await verifyWebsite()) return { saved: false, verificationCancelled: true };
+    meta = await audioCache.ensure(track);
+  }
+  const ext = meta.ext;
+  const base = audioName({ name, artist });
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: '下载歌曲',
+    defaultPath: `${base}.${ext}`,
+    filters: [{ name: '音频文件', extensions: [ext] }],
+  });
+  if (canceled || !filePath) return { saved: false };
+  if (path.resolve(filePath) !== path.resolve(meta.file)) fs.copyFileSync(meta.file, filePath);
+  return { saved: true, filePath };
+});
 
 /* ------------------------------ 生命周期 ------------------------------ */
 
@@ -471,7 +486,11 @@ if (!gotLock) {
     const userData = app.getPath('userData');
     store.init(userData);
     localMusic = new LocalLibrary(userData);
-    audioCache = new AudioCache(path.join(userData, 'audio-cache'), api.trackUrl, (url, options) => net.fetch(url, options));
+    websiteApi = new WebsiteApi({ WebContentsView, BrowserWindow, session });
+    audioCache = new AudioCache(path.join(userData, 'audio-cache'), api.trackUrl,
+      (url, options) => websiteApi.fetchFile(url, options, net.fetch.bind(net)), () => {
+        if (win && !win.isDestroyed() && !quitPending) win.webContents.send('audio:verification-required');
+      });
     const currentLibrary = registerLibrary({ handle: handleMain, getWindow: () => win,
       dialog, store, audioCache, localMusic });
     serveRenderer();
@@ -488,8 +507,7 @@ if (!gotLock) {
       });
     });
     api.initCache(path.join(userData, 'api-cache'));
-    websiteApi = new WebsiteApi({ WebContentsView, session });
-    api.setWebsiteRequester(params => websiteApi.request(params));
+    api.setWebsiteRequester(params => websiteApi.request(params), () => websiteApi.verification.check());
     // 与实际网页播放器使用相同来源。酷我等 CDN 会拒绝旧域名或 app:// 来源。
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
       const requestHeaders = { ...details.requestHeaders };

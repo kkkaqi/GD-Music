@@ -28,6 +28,12 @@ contextBridge.exposeInMainWorld('bridge', {
     },
   },
   audio: {
+    verify: () => invoke('audio:verify'),
+    onVerificationRequired: callback => {
+      const handler = () => callback();
+      ipcRenderer.on('audio:verification-required', handler);
+      return () => ipcRenderer.removeListener('audio:verification-required', handler);
+    },
     directory: reset => invoke('audio:directory', { reset }),
     status: () => invoke('audio:status'),
     retry: () => invoke('audio:retry'),

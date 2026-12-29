@@ -34,6 +34,14 @@ test('用户顺序只影响自动换源，播放界面显示实际平台和返�
   assert.equal(a.serialize().sourceOrder[0], 'migu');
 });
 
+test('官网要求用户验证不算平台故障', () => {
+  const { a } = setup();
+  const health = new a.SourceHealth();
+  health.success('tidal', 'play', 100);
+  health.failure('tidal', 'play', { code: 'GD_VERIFICATION_REQUIRED' });
+  assert.equal(health.status('tidal', 'play').state, '正常');
+});
+
 test('播放连续出错或限流只冷却自动候选，过期后可重新选用', () => {
   const { a } = setup();
   let clock = 1000;

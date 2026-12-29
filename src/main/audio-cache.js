@@ -13,16 +13,18 @@ const { publishAudio, retireLegacyPath, isAudioName, removeAudio } = require('./
 const MAX_AUTO_RETRIES = 3;
 const qualities = require('../shared/qualities.json');
 const musicSources = require('../shared/music-sources.json');
+const directSources = new Set(musicSources.filter(s => s.direct).map(s => s.value));
 const canDownload = source => source !== 'local' && musicSources.find(s => s.value === source)?.download !== false;
 
 // 完整文件才发布；按音源、歌曲、请求音质隔离，重启后无需在线解析地址。
 class AudioCache {
-  constructor(dir, resolver, fetcher = fetch) {
+  constructor(dir, resolver, fetcher = fetch, onVerificationRequired) {
     this.dir = dir;
     this.folders = new MusicFolders(dir);
     this.defaultDir = this.folders.defaultDir;
     this.resolver = resolver;
     this.fetcher = fetcher;
+    this.onVerificationRequired = onVerificationRequired;
     this.inflight = new Map();
     this.wanted = new Map();
     this.ready = new Set();
@@ -39,6 +41,7 @@ class AudioCache {
     this.waitUntil = 0;
     this.waitReason = '';
     this.streamOnly = 0;
+    this.websitePaused = false;
     this.inactivityTimeoutMs = 120000;
   }
   get musicDir() { return this.folders.current; }
@@ -175,7 +178,10 @@ class AudioCache {
         signal: controller.signal,
         headers: { ...(new URL(meta.url).protocol === 'https:' ? { Referer: 'https://music.gdstudio.org/' } : {}), 'User-Agent': 'Mozilla/5.0',
           Range: 'bytes=0-' },
-      }).catch(err => { throw Object.assign(err, { retryable: true }); });
+      }).catch(err => {
+        if (err.code === 'GD_VERIFICATION_REQUIRED') throw err;
+        throw Object.assign(err, { retryable: true });
+      });
       timeout.refresh();
       const type = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0];
       if (!res.ok || !res.body || /text|json|xml/i.test(type)) {
@@ -291,6 +297,7 @@ class AudioCache {
         }
         if (this.scanRequested) continue;
       }
+      if (this.websitePaused) jobs = jobs.filter(([, p]) => directSources.has(p.source));
       if (!jobs.length) break;
       const now = this.now();
       const earliest = Math.min(...jobs.map(([key]) => this.retries.get(key)?.nextAt || 0));
@@ -317,7 +324,12 @@ class AudioCache {
           this.active = '';
           continue;
         }
-        if (err.retryable || err.status === 429 || (err.status >= 500 && err.status < 600)) {
+        if (err.code === 'GD_VERIFICATION_REQUIRED') {
+          // 等用户在官网窗口完成验证，保留未完成任务，不占用重试次数。
+          this.websitePaused = true;
+          this.retries.delete(key);
+          this.onVerificationRequired?.();
+        } else if (err.retryable || err.status === 429 || (err.status >= 500 && err.status < 600)) {
           const attempts = (this.retries.get(key)?.attempts || 0) + 1;
           const delay = Math.max(err.retryAfterMs || 0, Math.min(300000, 30000 * 2 ** Math.min(attempts - 1, 4)));
           this.pauseUntil = this.now() + delay;
@@ -340,6 +352,11 @@ class AudioCache {
     this.waitReason = '';
   }
   async idle() { while (this.worker) await this.worker; }
+  resumeAfterVerification() {
+    if (!this.websitePaused) return;
+    this.websitePaused = false;
+    this.start();
+  }
   retry() {
     this.ready.clear();
     for (const key of this.failures.keys()) if (this.wanted.has(key)) this.refreshWanted.add(key);
@@ -347,17 +364,18 @@ class AudioCache {
     this.start();
   }
   status() {
-    let ready = 0, failed = 0, retrying = 0;
+    let ready = 0, failed = 0, retrying = 0, waitingVerification = 0;
     let directoryError = this.folders.error;
-    for (const key of this.wanted.keys()) {
+    for (const [key, track] of this.wanted) {
       if (this.ready.has(key)) ready++;
       else if (this.failures.has(key)) {
         failed++;
         if (this.failures.get(key)?.includes('目录')) directoryError = this.failures.get(key);
       }
+      else if (this.websitePaused && !directSources.has(track.source)) waitingVerification++;
       else if (this.retries.has(key)) retrying++;
     }
-    return { total: this.wanted.size, ready, failed, retrying, directoryError, streamOnly: this.streamOnly, restricted: this.restricted || 0, active: this.active, directory: this.musicDir,
+    return { total: this.wanted.size, ready, failed, retrying, waitingVerification, directoryError, streamOnly: this.streamOnly, restricted: this.restricted || 0, active: this.active, directory: this.musicDir,
       waitSeconds: Math.max(0, Math.ceil((this.waitUntil - this.now()) / 1000)), waitReason: this.waitReason };
   }
   async serve(request) {

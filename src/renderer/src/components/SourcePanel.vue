@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { S, SOURCES, persist } from '../store';
 import { sourceHealth, sourceOrder } from '../source-health';
+import WebsiteVerification from './WebsiteVerification.vue';
 
 const refresh = ref(0);
 const timer = setInterval(() => refresh.value++, 1000);
@@ -30,6 +31,7 @@ function reset() {
 
 <template>
   <section class="sources">
+    <WebsiteVerification />
     <div class="source-head">
       <div>
         <h2>自动换源</h2>

@@ -54,6 +54,7 @@ async function download(track) {
       artist: track.artist.join('/'),
     });
     if (res && res.saved) toast(`已保存：${res.filePath}`, 'ok');
+    else if (res?.verificationCancelled) toast('已取消官网验证，可稍后重新下载');
   } catch (err) {
     toast(err.message || '下载失败', 'err');
   }

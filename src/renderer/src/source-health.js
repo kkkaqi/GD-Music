@@ -19,7 +19,7 @@ export class SourceHealth {
   }
 
   failure(id, role, error) {
-    if (error.trackOnly || error.name === 'AbortError') return;
+    if (error.trackOnly || error.name === 'AbortError' || error.code === 'GD_VERIFICATION_REQUIRED') return;
     const now = this.now();
     const failures = (this.status(id, role).failures || 0) + 1;
     const limited = error.status === 429;

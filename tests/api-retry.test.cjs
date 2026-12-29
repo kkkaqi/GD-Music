@@ -221,6 +221,46 @@ test('公共 API 与后台原通道不共用同一曲目的地址缓存', async 
   assert.equal(calls.length, 1);
 });
 
+test('验证提示直达下载队列，未通过时不消耗额外官网额度，公共 API 和限流独立', async () => {
+  const { api, gate, calls } = setup([Response.json({ url: 'https://example.test/public' })]);
+  const song = { source: 'netease', id: 'pending' };
+  const challenge = Object.assign(new Error('请验证'), { code: 'GD_VERIFICATION_REQUIRED' });
+  let verified = false, attempts = 0;
+  api.setWebsiteRequester(async () => {
+    attempts++;
+    if (!verified) throw challenge;
+    return Response.json({ url: 'https://example.test/allowed' });
+  }, () => { if (attempts && !verified) throw challenge; });
+  await assert.rejects(api.trackUrl(song, { background: true }), { code: challenge.code });
+  await assert.rejects(api.trackUrl(song, { background: true }), { code: challenge.code });
+  assert.equal(attempts, 1);
+  assert.equal(gate.stamps.length, 1);
+  assert.equal((await api.trackUrl(song)).url, 'https://example.test/public');
+  assert.equal(calls.length, 1);
+  verified = true;
+  gate.defer(10000);
+  api.websiteVerified();
+  assert.ok(gate.waitMs() >= 10000);
+  assert.equal((await api.trackUrl(song, { background: true })).url, 'https://example.test/allowed');
+  assert.equal(attempts, 2);
+});
+
+test('普通 403 不弹验证，成功验证后解除网页初始化临时错误', async () => {
+  const { api } = setup([]);
+  const song = { source: 'netease', id: 'plain' };
+  const steps = [new Response('', { status: 403 }), null, Response.json({ url: 'https://example.test/allowed' })];
+  api.setWebsiteRequester(async () => {
+    const step = steps.shift();
+    if (!step) throw Object.assign(new Error('网页未就绪'), { code: 'GD_UNAVAILABLE' });
+    return step;
+  });
+  await assert.rejects(api.trackUrl(song, { background: true }), { status: 403 });
+  await assert.rejects(api.trackUrl(song, { background: true }), { code: 'GD_UNAVAILABLE' });
+  await assert.rejects(api.trackUrl(song, { background: true }), /暂不可用/);
+  api.websiteVerified();
+  assert.equal((await api.trackUrl(song, { background: true })).url, 'https://example.test/allowed');
+});
+
 test('官网专辑搜索使用 search_album 类型和原始音源，缺省音源补回搜索结果', async () => {
   const { api, calls } = setup([]); let requested;
   api.setWebsiteRequester(async p => { requested = p; return Response.json([{ id: 'album-song', name: '歌' }]); });

@@ -75,12 +75,13 @@ const env = { ...process.env };
 // 这个变量存在（哪怕是空字符串）都会让 electron 以 Node 模式运行
 delete env.ELECTRON_RUN_AS_NODE;
 
-const smokeTest = process.argv.includes('--smoke-test');
-const args = smokeTest ? [path.join(root, 'tests', 'electron-smoke.cjs')] : [root, ...process.argv.slice(2)];
+const testFile = process.argv.includes('--website-test') ? 'electron-website.cjs' :
+  process.argv.includes('--smoke-test') ? 'electron-smoke.cjs' : null;
+const args = testFile ? [path.join(root, 'tests', testFile)] : [root, ...process.argv.slice(2)];
 console.log(`[launch] ${exe} ${args.join(' ')}`);
 
 // 仅后台测试隐藏窗口；正常启动必须允许 Electron 显示交互窗口。
-const child = spawn(exe, args, { stdio: 'inherit', cwd: root, env, windowsHide: smokeTest });
+const child = spawn(exe, args, { stdio: 'inherit', cwd: root, env, windowsHide: !!testFile });
 child.on('exit', (code) => process.exit(code == null ? 0 : code));
 child.on('error', (err) => {
   console.error('[launch] 启动失败:', err.message);

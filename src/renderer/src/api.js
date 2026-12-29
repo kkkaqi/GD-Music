@@ -14,6 +14,7 @@ async function call(fn, params, label) {
 
 export const Api = {
   audio: {
+    verify: () => call(b.audio.verify, undefined, '官网验证'),
     directory: reset => call(b.audio.directory, reset, '更改音乐目录'),
     status: () => call(b.audio.status, undefined, '读取下载进度'),
     retry: () => call(b.audio.retry, undefined, '重试下载'),

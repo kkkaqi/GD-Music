@@ -47,9 +47,18 @@ const inflight = new Map(); // key -> Promise
 
 let cacheDir = null;
 let websiteRequester = null;
+let checkWebsiteSession = null;
 let stats = { requests: 0, cacheHits: 0, errors: 0 };
 
-function setWebsiteRequester(requester) { websiteRequester = requester; }
+function setWebsiteRequester(requester, checkSession) {
+  websiteRequester = requester;
+  checkWebsiteSession = checkSession;
+}
+
+function websiteVerified() {
+  // 仅解除网页初始化失败的短暂等待，平台限流仍由 RequestGate 管理。
+  websiteUnavailableUntil = 0;
+}
 
 function initCache(dir) {
   cacheDir = dir;
@@ -169,7 +178,9 @@ async function request(params, ttl, options = {}) {
       return data;
     }
     function checkWebsite() {
-      if (transport && Date.now() < websiteUnavailableUntil) {
+      if (!transport) return;
+      checkWebsiteSession?.();
+      if (Date.now() < websiteUnavailableUntil) {
         throw Object.assign(Error('GD 网页暂不可用'), { retryable: true, retryAfterMs: websiteUnavailableUntil - Date.now() });
       }
     }
@@ -177,15 +188,15 @@ async function request(params, ttl, options = {}) {
     // 搜索、歌词、封面可能同时排队。首个请求发现网页不可用后，其他前台请求立即换源。
     const priority = options.priority ?? ({ url: 0, lyric: 2, pic: 3 }[params.types] ?? 1);
     await gate.acquire({ ...options, priority, onWait(ms) {
+      checkWebsite();
       if (!options.background) {
-        checkWebsite();
         if (ms > 7000 && options.interactive) {
           throw Object.assign(Error('GD 正在限流，请稍后重试'), { status: 429, retryAfterMs: ms });
         }
       }
       options.onWait?.(ms);
     } });
-    if (!options.background) checkWebsite();
+    checkWebsite();
     stats.requests++;
     const url = `${BASE}?${query}`;
     let res;
@@ -200,6 +211,7 @@ async function request(params, ttl, options = {}) {
       });
     } catch (err) {
       stats.errors++;
+      if (err.code === 'GD_VERIFICATION_REQUIRED') throw err;
       if (err.code === 'GD_UNAVAILABLE') {
         websiteUnavailableUntil = Date.now() + 60000;
         throw Object.assign(err, { retryable: true, retryAfterMs: 60000 });
@@ -365,4 +377,4 @@ function quota() {
   return { used, max: 10, windowMinutes: 1, stats: { ...stats } };
 }
 
-module.exports = { initCache, setWebsiteRequester, search, trackUrl, pic, lyric, quota, playlist };
+module.exports = { initCache, setWebsiteRequester, websiteVerified, search, trackUrl, pic, lyric, quota, playlist };

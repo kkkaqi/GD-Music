@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Api } from '../api';
 import Icon from './Icon.vue';
 import TrackList from './TrackList.vue';
+import WebsiteVerification from './WebsiteVerification.vue';
 import {
   S,
   persist,
@@ -141,11 +142,16 @@ function playAt(i) {
           <span v-if="downloads.waitSeconds"> · {{ downloads.waitReason }}（约 {{ downloads.waitSeconds }} 秒）</span>
           <span v-else-if="downloads.active"> · 正在下载：{{ downloads.active }}</span>
           <span v-if="downloads.retrying"> · {{ downloads.retrying }} 首等待自动重试</span>
+          <span v-if="downloads.waitingVerification">
+            · {{ downloads.waitingVerification }} 首等待 GD 官网验证
+            <WebsiteVerification compact @complete="refreshDownloads" />
+          </span>
           <span v-if="downloads.failed"> · {{ downloads.failed }} 首失败 <button class="link-btn" @click="retryDownloads">重试</button></span>
           <span v-if="downloads.directoryError"> · {{ downloads.directoryError }}</span>
           · <button class="link-btn" @click="openFolder">打开音频文件夹</button>
-          · <button v-if="downloads.ready === downloads.total && downloads.total" class="link-btn"
-             title="重新检查本地文件，按原设置补齐缺失的收藏" @click="retryDownloads">重新检查</button>
+          <span v-if="downloads.ready === downloads.total && downloads.total">
+            · <button class="link-btn" title="重新检查本地文件，按原设置补齐缺失的收藏" @click="retryDownloads">重新检查</button>
+          </span>
         </div>
         <label v-if="spec.type === 'favorites'" class="chk coll-meta"
                title="仅删除此后取消喜欢的歌曲在应用内下载的所有音质，保留单独另存的文件">

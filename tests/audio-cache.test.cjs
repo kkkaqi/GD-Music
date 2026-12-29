@@ -132,6 +132,68 @@ test('HTTP 音频不发送 HTTPS Referer，避免 Chromium 在发出请求前拒
 });
 const track = { source: 'netease', id: '123', br: '320' };
 
+test('验证期间只暂停官网任务，取消收藏和普通失败不会被验证恢复', async t => {
+  const cache = make(t);
+  const requested = [];
+  let verified = false;
+  const other = { ...track, id: 'other', source: 'tidal' };
+  const direct = { ...track, id: 'direct', source: 'kugou' };
+  const fail = { ...track, id: 'fail' };
+  const restricted = { ...track, id: 'restricted', access: 'VIP' };
+  cache.resolver = async p => {
+    requested.push(p.id);
+    if (p.id === 'fail') throw new Error('普通失败');
+    if (p.source !== 'kugou' && !verified) throw Object.assign(new Error('请验证'), { code: 'GD_VERIFICATION_REQUIRED' });
+    return { url: 'https://example.test/fixture', br: p.br };
+  };
+  cache.syncFavorites([fail, track, other, direct, restricted]);
+  await cache.idle();
+  assert.deepEqual(requested, ['fail', track.id, 'direct']);
+  assert.equal(cache.status().waitingVerification, 2);
+  assert.equal(cache.status().ready, 1);
+  assert.equal(cache.status().failed, 1);
+  assert.equal(cache.status().restricted, 1);
+  assert.equal(cache.status().retrying, 0);
+  cache.syncFavorites([other, direct, fail, restricted]);
+  await cache.idle();
+  assert.equal(cache.status().waitingVerification, 1);
+  assert.equal(requested.length, 3);
+  verified = true;
+  cache.resumeAfterVerification();
+  cache.resumeAfterVerification();
+  await cache.idle();
+  assert.deepEqual(requested, ['fail', track.id, 'direct', 'other']);
+  assert.equal(cache.status().ready, 2);
+  assert.equal(cache.status().waitingVerification, 0);
+  assert.equal(cache.status().failed, 1);
+});
+
+test('验证后再过期时停下等待本人处理，反复点击普通重试不会绕过验证', async t => {
+  const cache = make(t);
+  let blocked = true, attempts = 0;
+  cache.resolver = async () => {
+    attempts++;
+    if (blocked) throw Object.assign(Error('请验证'), { code: 'GD_VERIFICATION_REQUIRED' });
+    return { url: 'https://example.test/fixture', br: 320 };
+  };
+  cache.syncFavorites([track]);
+  await cache.idle();
+  cache.retry();
+  await cache.idle();
+  assert.equal(attempts, 1);
+  assert.equal(cache.status().waitingVerification, 1);
+  cache.resumeAfterVerification();
+  await cache.idle();
+  assert.equal(attempts, 2);
+  assert.equal(cache.status().waitingVerification, 1);
+  blocked = false;
+  cache.resumeAfterVerification();
+  await cache.idle();
+  assert.equal(attempts, 3);
+  assert.equal(cache.status().ready, 1);
+  assert.equal(cache.status().waitingVerification, 0);
+});
+
 test('启动时分批检查已缓存的收藏，每首只检查一次', async t => {
   const cache = make(t);
   const tracks = Array.from({ length: 55 }, (_, id) => ({ ...track, id }));

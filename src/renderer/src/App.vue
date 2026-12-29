@@ -17,13 +17,14 @@ import WindowFrame from './components/WindowFrame.vue';
 
 import { S, ui, loadState, goDiscover, currentTrack, coverUrl, saveNow } from './store';
 import { player, audio, togglePlay, next, prev, nudge, setVolume } from './player';
-import { menu, modal, closeMenu, resolveModal, focusSearchEl } from './ui';
+import { menu, modal, closeMenu, resolveModal, focusSearchEl, toast } from './ui';
 import { Api } from './api';
 import { initDesktopLyrics } from './desktop-lyrics-sync';
 import { checkRelease } from './release-check';
 let updateTimer;
 let stopDesktopLyrics;
 let stopBeforeQuit;
+let stopVerificationNotice;
 
 const contentEl = ref(null);
 
@@ -132,6 +133,11 @@ async function boot() {
 onMounted(() => {
   stopDesktopLyrics = initDesktopLyrics();
   stopBeforeQuit = window.bridge.app.onBeforeQuit(onUnload);
+  stopVerificationNotice = window.bridge.audio.onVerificationRequired(() => {
+    if (ui.view !== 'collection' || ui.collection?.type !== 'favorites') {
+      toast('部分下载已暂停，请在「我喜欢的音乐」中完成 GD 官网验证', 'info', 6000);
+    }
+  });
   document.addEventListener('keydown', onKey);
   document.addEventListener('click', onDocClick);
   document.addEventListener('contextmenu', onCtx);
@@ -143,6 +149,7 @@ onBeforeUnmount(() => {
   clearTimeout(updateTimer);
   stopDesktopLyrics?.();
   stopBeforeQuit?.();
+  stopVerificationNotice?.();
   document.removeEventListener('keydown', onKey);
   document.removeEventListener('click', onDocClick);
   document.removeEventListener('contextmenu', onCtx);
