@@ -48,7 +48,9 @@ public class BackupFilesTest {
         assertThrows(org.json.JSONException.class, () -> backups.save(data));
         settings.put("playlists", "[]").put("fadeSeconds", 11);
         assertThrows(org.json.JSONException.class, () -> backups.save(data));
-        settings.put("fadeSeconds", 3);
+        settings.put("fadeSeconds", 3).put("autoDownloadHighest", "false");
+        assertThrows(org.json.JSONException.class, () -> backups.save(data));
+        settings.put("autoDownloadHighest", false);
         backups.save(data);
         assertEquals(1, backups.list().size());
     }

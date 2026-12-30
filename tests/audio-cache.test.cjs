@@ -132,6 +132,109 @@ test('HTTP 音频不发送 HTTPS Referer，避免 Chromium 在发出请求前拒
 });
 const track = { source: 'netease', id: '123', br: '320' };
 
+test('最高音质仅在缺少该档时逐级回退，成功后只保存一份并跨音质离线复用', async t => {
+  const requests = [];
+  let transfers = 0;
+  const cache = make(t, async () => {
+    transfers++;
+    return new Response('fixture', { headers: { 'Content-Type': 'audio/mpeg' } });
+  });
+  cache.resolver = async ({ br }) => {
+    requests.push(br);
+    if (br === '999') throw Object.assign(Error('没有此档'), { trackOnly: true });
+    if (br === '740') return { url: '' };
+    return { url: 'https://example.test/fixture', br, actualBr: 256 };
+  };
+  const song = { ...track, downloadQuality: 'highest' };
+  cache.syncFavorites([song], '128');
+  await cache.idle();
+  assert.deepEqual(requests, ['999', '740', '320']);
+  assert.equal(transfers, 1);
+  assert.equal(cache.status().ready, 1);
+  assert.equal(fs.readdirSync(cache.musicDir).length, 1);
+  const reopened = new AudioCache(cache.dir, () => { throw Error('offline'); });
+  reopened.syncFavorites([song], '740');
+  await reopened.idle();
+  assert.equal(reopened.status().ready, 1);
+  assert.equal((await reopened.resolve({ ...track, br: '192' })).actualBr, 256);
+});
+
+test('收藏时的固定音质不受播放切换影响，已有其他档的完整缓存不重下', async t => {
+  const cache = make(t);
+  const requested = [];
+  cache.resolver = async ({ br }) => {
+    requested.push(br);
+    return { url: 'https://example.test/fixed.mp3', br };
+  };
+  const song = { ...track, downloadQuality: '192' };
+  cache.syncFavorites([song], '320');
+  await cache.idle();
+  cache.syncFavorites([song], '999');
+  await cache.idle();
+  cache.syncFavorites([{ ...song, downloadQuality: 'highest' }], '128');
+  await cache.idle();
+  assert.deepEqual(requested, ['192']);
+  assert.equal(cache.status().ready, 1);
+  assert.equal(fs.readdirSync(cache.musicDir).length, 1);
+  assert.equal((await cache.resolve({ ...track, br: '999' })).br, '192');
+});
+
+test('快速取消后改成手选 999 再收藏，原任务不再尝试低档', async t => {
+  const cache = make(t);
+  const requested = [];
+  cache.resolver = async ({ br }) => {
+    requested.push(br);
+    if (requested.length === 1) {
+      await Promise.resolve();
+      cache.syncFavorites([]);
+      cache.syncFavorites([{ ...track, downloadQuality: '999' }]);
+    }
+    throw Object.assign(Error('无此档位'), { trackOnly: true });
+  };
+  cache.syncFavorites([{ ...track, downloadQuality: 'highest' }]);
+  await cache.idle();
+  assert.deepEqual(requested, ['999', '999']);
+  assert.equal(cache.status().failed, 1);
+});
+
+test('最高音质全部不可用仅尝试一轮，手动重试不改变固定档位', async t => {
+  const cache = make(t);
+  const requested = [];
+  cache.resolver = async ({ br }) => {
+    requested.push(br);
+    throw Object.assign(Error('无此档位'), { trackOnly: true });
+  };
+  cache.syncFavorites([{ ...track, downloadQuality: 'highest' }]);
+  await cache.idle();
+  assert.deepEqual(requested, ['999', '740', '320', '192', '128']);
+  assert.equal(cache.status().failed, 1);
+  cache.syncFavorites([]);
+  cache.syncFavorites([{ ...track, downloadQuality: '999' }]);
+  await cache.idle();
+  cache.retry();
+  await cache.idle();
+  assert.deepEqual(requested.slice(5), ['999', '999']);
+});
+
+test('最高音质遇到验证、限流或固定音质直连源不逐档请求', async t => {
+  for (const [source, error, attempts] of [
+    ['netease', { code: 'GD_VERIFICATION_REQUIRED' }, 1],
+    ['netease', { status: 429 }, 4],
+    ['kugou', { trackOnly: true }, 1],
+  ]) {
+    const cache = make(t);
+    const requested = [];
+    cache.resolver = async ({ br }) => {
+      requested.push(br);
+      throw Object.assign(Error('unavailable'), error);
+    };
+    cache.syncFavorites([{ ...track, source, downloadQuality: 'highest' }], '128');
+    await cache.idle();
+    assert.deepEqual(requested, Array(attempts).fill('999'));
+    assert.equal(cache.status().ready, 0);
+  }
+});
+
 test('验证期间只暂停官网任务，取消收藏和普通失败不会被验证恢复', async t => {
   const cache = make(t);
   const requested = [];

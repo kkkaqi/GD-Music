@@ -25,6 +25,32 @@ function library(t) {
   return { dir, file, audioCache, current, select, synced, call: (name, data = {}) => handlers[name](data) };
 }
 
+test('旧收藏沿用原音质，新同步的收藏使用本机开关，导出不包含下载偏好', async t => {
+  const { call, dir, file, select } = library(t);
+  const legacy = { source: 'netease', id: 'legacy', name: 'old', artist: [] };
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ quality: '192', favorites: [legacy] }));
+  const state = call('state:load');
+  assert.equal(state.favorites[0].downloadQuality, '192');
+  call('state:save', { state: { ...state, quality: '320' } });
+  fs.writeFileSync(file, JSON.stringify(sample));
+  select.filePaths = [file];
+  const preview = await call('library:preview');
+  const result = await call('library:sync', { id: preview.id, writeBack: true });
+  assert.deepEqual(result.favorites.map(t => t.downloadQuality), ['192', 'highest', 'highest']);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /downloadQuality|autoDownloadHighest/);
+});
+
+test('异常下载档位在加载时固定为原音质，保持已关闭的最高音质选项', t => {
+  const { call, dir } = library(t);
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+    autoDownloadHighest: false, quality: '740',
+    favorites: [{ source: 'netease', id: 'old', name: 'old', downloadQuality: 'invalid' }],
+  }));
+  const loaded = call('state:load');
+  assert.equal(loaded.autoDownloadHighest, false);
+  assert.equal(loaded.favorites[0].downloadQuality, '740');
+});
+
 test('设置目录后备份还原，只恢复注册过的编号，不移动原文件', async t => {
   const { call, dir, audioCache } = library(t);
   const file = path.join(dir, 'demo.wav');

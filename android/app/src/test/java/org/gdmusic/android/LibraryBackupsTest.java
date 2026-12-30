@@ -83,10 +83,28 @@ public class LibraryBackupsTest {
         var exported = LibrarySync.row(FavoriteLibrary.decode(entry.toString()));
         assertEquals("专辑甲", exported.getString("album"));
         assertEquals("740", entry.getString("quality"));
+        assertEquals(Quality.HI_RES, FavoriteLibrary.decode(entry.toString()).downloadQuality());
         assertEquals(true, options.values.get("gapless"));
         assertEquals(3, options.values.get("fadeSeconds"));
         assertEquals(456L, options.values.get("sleepAt"));
         assertEquals("我的歌单", new JSONArray((String) options.values.get("playlists")).getJSONObject(0).getString("name"));
+        backups.close();
+    }
+
+    @Test public void disabledHighestQualityRoundTripsAndOnlyAffectsNewFavorites() throws Exception {
+        var backups = open();
+        options.values.put("quality", "192");
+        options.values.put("autoDownloadHighest", false);
+        backups.merge(incoming());
+        String key = FavoriteLibrary.key(MusicSource.NETEASE, "1");
+        String snapshot = backups.available().get(0);
+        options.values.put("autoDownloadHighest", true);
+        options.values.put("quality", "320");
+        backups.merge(incoming());
+        assertEquals(Quality.HIGHER, FavoriteLibrary.decode((String) favorites.values.get(key)).downloadQuality());
+        backups.restore(snapshot);
+        assertEquals(false, options.values.get("autoDownloadHighest"));
+        assertEquals(Quality.HIGHER, FavoriteLibrary.decode((String) favorites.values.get(key)).downloadQuality());
         backups.close();
     }
 
@@ -95,8 +113,9 @@ public class LibraryBackupsTest {
         String key = FavoriteLibrary.key(MusicSource.NETEASE, "1");
         var change = incoming();
         var track = LibrarySync.track(change.data().getJSONArray("favorites").getJSONObject(0));
-        var legacy = new JSONObject(FavoriteLibrary.encode(track, Quality.STANDARD, 123L, ""));
+        var legacy = new JSONObject(FavoriteLibrary.encode(track, Quality.STANDARD, 123L, "", false));
         legacy.remove("album");
+        legacy.remove("autoDownloadHighest");
         favorites.values.put(key, legacy.toString());
         options.values.put("quality", "999");
         backups.merge(change);
@@ -104,6 +123,7 @@ public class LibraryBackupsTest {
         assertEquals("专辑甲", entry.album());
         assertEquals(123L, entry.added());
         assertEquals(Quality.STANDARD, entry.quality());
+        assertEquals(Quality.STANDARD, entry.downloadQuality());
         backups.close();
     }
 

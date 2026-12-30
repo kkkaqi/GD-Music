@@ -1,6 +1,7 @@
 'use strict';
 const { portable, SyncFile, duplicates } = require('./library-sync');
 const { writeJson } = require('./snapshots');
+const { favoriteQuality, newFavorite } = require('../shared/favorite-quality.mjs');
 
 // 让首屏、同步和后台任务都读取最新的曲库。仅主进程决定本机存储目录。
 function registerLibrary({ handle, getWindow, dialog, store, audioCache, localMusic }) {
@@ -13,7 +14,10 @@ function registerLibrary({ handle, getWindow, dialog, store, audioCache, localMu
       try { audioCache.folders.select(state.musicFolder); }
       catch (error) { notice += '已恢复曲库，音乐目录未能还原。' + error.message; }
     }
-    libraryState = { ...state, musicFolder: audioCache.folders.selected };
+    // 老版本未在歌曲上记录音质，沿用上次保存的选择，避免切换设置后整库重新排队。
+    const favorites = state.favorites.map(t => t.source === 'local' ? t
+      : { ...t, downloadQuality: favoriteQuality(t, state.quality) });
+    libraryState = { ...state, favorites, musicFolder: audioCache.folders.selected };
     return libraryState;
   }
   function currentLibrary() {
@@ -87,7 +91,9 @@ function registerLibrary({ handle, getWindow, dialog, store, audioCache, localMu
   handle('library:sync', async ({ id, writeBack }) => {
     store.backup();
     const change = await syncFile.commit(id, currentLibrary, writeBack === true);
-    const state = { ...currentLibrary(), ...change };
+    const current = currentLibrary();
+    change.favorites = change.favorites.map(t => t.downloadQuality == null ? newFavorite(t, current) : t);
+    const state = { ...current, ...change };
     save(state);
     store.commit();
     audioCache.syncFavorites(state.favorites, state.quality);

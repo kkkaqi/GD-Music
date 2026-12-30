@@ -44,6 +44,16 @@ final class StoredAudio {
         return index(context).contains(key + "-" + quality.code);
     }
 
+    // 同一首歌降档保存或再次收藏时沿用原文件。自定义目录离线时也保留原索引。
+    static Quality existing(Context context, String key, Quality preferred) {
+        return FavoriteQuality.existing(preferred, quality -> recorded(context, key, quality)
+                || AudioFiles.lookup(context, key, quality).length() > 0);
+    }
+
+    static Quality readable(Context context, String key, Quality preferred) {
+        return FavoriteQuality.existing(preferred, quality -> find(context, key, quality) != null);
+    }
+
     private static Uri document(Context context, String id) {
         String value = index(context).getString(id, "");
         if (value.isEmpty()) return null;
@@ -64,7 +74,7 @@ final class StoredAudio {
         return null;
     }
 
-    static void place(Context context, String key, Quality quality) {
+    static void place(Context context, String key, Quality quality, FavoriteLibrary.Entry favorite) {
         String folder = MusicSettings.text(context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE), "musicFolder", "");
         if (folder.isEmpty() || recorded(context, key, quality)) return;
         String id = key + "-" + quality.code;
@@ -91,7 +101,7 @@ final class StoredAudio {
             }
             synchronized (AudioFiles.class) {
                 var liked = FavoriteLibrary.get(context, key);
-                if (liked == null || liked.quality() != quality || !original.isFile() || recorded(context, key, quality)) return;
+                if (!favorite.equals(liked) || !original.isFile() || recorded(context, key, quality)) return;
                 committed = index(context).edit().putString(id, created.toString()).putString("hash-" + id, hash).commit();
                 if (!committed) throw new IOException("未保存音乐索引");
                 // 目录外的文件不占用内部文件名，否则日后同名歌曲可能被误认。

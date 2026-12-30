@@ -93,6 +93,17 @@ app.whenReady().then(async () => {
   await waitFor(() => !portal(), '关闭后保留队列');
   assert.equal((await status()).waitingVerification, 1);
   await click('.menu-item', '设置');
+  const toggle = "Array.from(document.querySelectorAll('.settings label.pref')).find(l => l.textContent.includes('自动下载最高音质'))?.querySelector('input')";
+  await waitFor(() => js('!!' + toggle), '自动下载最高音质设置');
+  assert.equal(await js(toggle + '.checked'), true);
+  for (const enabled of [false, true]) {
+    await click('.settings label.pref', '自动下载最高音质');
+    await waitFor(() => js('window.bridge.state.load().then(r => r.data.autoDownloadHighest === ' + enabled + ')'), '保存下载音质偏好');
+    assert.equal(await js(toggle + '.checked'), enabled);
+    assert.equal((await status()).waitingVerification, 1);
+    assert.equal(requests, 0);
+  }
+  console.log('PASS changing automatic download quality keeps the existing paused favorite');
   await click('.settings nav button', '音源管理');
   await click('.sources button', '官网验证');
   const interactive = await waitFor(portal, '设置入口');

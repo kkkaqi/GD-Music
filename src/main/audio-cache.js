@@ -11,7 +11,7 @@ const { mediaResponse } = require('./media-response');
 const { MusicFolders } = require('./music-folders');
 const { publishAudio, retireLegacyPath, isAudioName, removeAudio } = require('./audio-files');
 const MAX_AUTO_RETRIES = 3;
-const qualities = require('../shared/qualities.json');
+const { descendingQuality, favoriteQuality } = require('../shared/favorite-quality.mjs');
 const musicSources = require('../shared/music-sources.json');
 const directSources = new Set(musicSources.filter(s => s.direct).map(s => s.value));
 const canDownload = source => source !== 'local' && musicSources.find(s => s.value === source)?.download !== false;
@@ -81,6 +81,18 @@ class AudioCache {
     }
   }
   lookup(p, checkStorage) { return this.read(this.key(p), checkStorage); }
+  // 自动下载和离线播放可以复用其他档位。手动另存仍精确匹配用户选择的音质。
+  reusable(p, checkStorage = false) {
+    const selected = String(p.br || '320');
+    const exact = this.lookup(p, checkStorage);
+    if (exact) return exact;
+    for (const br of descendingQuality) {
+      if (br === selected) continue;
+      const hit = this.read(this.key({ ...p, br }), checkStorage);
+      if (hit) return hit;
+    }
+    return null;
+  }
   async organize(state) {
     const entries = await fs.promises.readdir(this.dir).catch(err => {
       if (err.code === 'ENOENT') return [];
@@ -128,19 +140,24 @@ class AudioCache {
     }
   }
   async resolve(p) {
-    const found = this.lookup(p);
+    const found = this.reusable(p);
     if (found) return found;
-    const key = this.key(p);
-    if (this.ready.delete(key) && this.wanted.has(key)) this.start();
+    for (const br of descendingQuality) {
+      const key = this.key({ ...p, br });
+      if (this.ready.delete(key) && this.wanted.has(key)) {
+        this.start();
+        break;
+      }
+    }
     return this.resolver(p, { refresh: p.refresh === true, interactive: true,
       priority: p.purpose === 'preload' ? 4 : 0 });
   }
-  ensure(p) {
+  ensure(p, favorite = false) {
     if (p.access) return Promise.reject(Error('该歌曲有下载限制'));
     if (!canDownload(p.source)) return Promise.reject(Error('该音源仅支持在线播放，不提供音频下载'));
     const key = this.key(p);
     try {
-      const found = this.lookup(p, true);
+      const found = favorite ? this.reusable(p, true) : this.lookup(p, true);
       if (found) return Promise.resolve(found);
       this.folders.target();
     } catch (error) { return Promise.reject(error); }
@@ -165,7 +182,7 @@ class AudioCache {
       this.waitReason = ms ? '等待请求额度，稍后自动继续' : '';
     } });
     controller.signal.throwIfAborted();
-    if (!meta?.url || !/^https?:\/\//i.test(meta.url)) throw Error('暂无可用音源');
+    if (!meta?.url || !/^https?:\/\//i.test(meta.url)) throw Object.assign(Error('暂无可用音源'), { trackOnly: true });
     fs.mkdirSync(this.dir, { recursive: true });
     const tmp = path.join(this.dir, key + '.part');
     const metaFile = path.join(this.dir, key + '.json');
@@ -232,23 +249,32 @@ class AudioCache {
   syncFavorites(tracks, br = '320', unliked = null) {
     const valid = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.id != null && t.source !== 'local');
     if (unliked?.source === 'local') unliked = null;
-    const selection = JSON.stringify([br, valid.map(t => [t.source, t.id, t.url_id, t.name, t.artist, t.access])]);
+    const selection = JSON.stringify(valid.map(t => [favoriteQuality(t, br), t.source, t.id, t.url_id, t.name, t.artist, t.access]));
     if (!unliked && this.selection === selection) return;
     this.selection = selection;
     this.restricted = valid.filter(t => t.access).length;
     this.streamOnly = valid.filter(t => !t.access && !canDownload(t.source)).length;
+    const previous = this.wanted;
     this.wanted = new Map(valid.filter(t => !t.access && canDownload(t.source)).map(t => {
-      const p = { source: t.source || 'netease', id: String(t.id), url_id: t.url_id, br, name: t.name, artist: t.artist };
+      const quality = favoriteQuality(t, br);
+      const p = { source: t.source || 'netease', id: String(t.id), url_id: t.url_id, name: t.name, artist: t.artist,
+        br: quality === 'highest' ? descendingQuality[0] : quality, highest: quality === 'highest' };
       return [this.key(p), p];
     }));
-    for (const key of this.refreshWanted) if (!this.wanted.has(key)) this.refreshWanted.delete(key);
-    for (const key of this.ready) if (!this.wanted.has(key)) this.ready.delete(key);
+    for (const [key, job] of previous) {
+      // 自动与手选 999 共用缓存键，重新收藏时不继承前一次任务的失败或退避。
+      if (this.wanted.get(key)?.highest === job.highest) continue;
+      this.refreshWanted.delete(key);
+      this.ready.delete(key);
+      this.failures.delete(key);
+      this.retries.delete(key);
+    }
     this.start();
     if (unliked?.id == null || valid.some(t => (t.source || 'netease') === (unliked.source || 'netease')
         && String(t.id) === String(unliked.id))) return;
     let failure;
-    for (const { value } of qualities) {
-      const key = this.key({ ...unliked, br: value });
+    for (const br of descendingQuality) {
+      const key = this.key({ ...unliked, br });
       this.inflight.get(key)?.controller.abort(Object.assign(Error('已取消喜欢'), { unliked: true }));
       this.failures.delete(key);
       this.retries.delete(key);
@@ -270,7 +296,7 @@ class AudioCache {
   }
   needsFile(key, p) {
     try {
-      if (!this.lookup(p, true)) {
+      if (!this.reusable(p, true)) {
         this.folders.target();
         return true;
       }
@@ -278,6 +304,18 @@ class AudioCache {
     } catch (error) { this.failures.set(key, error.message); }
     this.retries.delete(key);
     return false;
+  }
+  async ensureFavorite(key, p) {
+    const levels = p.highest && !directSources.has(p.source) ? descendingQuality : [p.br];
+    for (const br of levels) {
+      if (this.wanted.get(key)?.highest !== p.highest) return;
+      try {
+        return await this.ensure({ ...p, br }, true);
+      } catch (err) {
+        // 只对明确无该档音频的结果降级。验证、限流、断网仍交给原队列处理。
+        if (!err.trackOnly || err.status || err.retryable || err.code || br === levels.at(-1)) throw err;
+      }
+    }
   }
   async run() {
     let jobs;
@@ -316,12 +354,13 @@ class AudioCache {
       this.waitReason = '';
       this.nextAttemptAt = now + 8000;
       try {
-        await this.ensure(p);
-        if (this.wanted.has(key)) this.ready.add(key);
+        await this.ensureFavorite(key, p);
+        if (this.wanted.get(key)?.highest === p.highest) this.ready.add(key);
         this.retries.delete(key);
       } catch (err) {
-        if (err.unliked) {
+        if (err.unliked || this.wanted.get(key)?.highest !== p.highest) {
           this.active = '';
+          jobs = jobs.filter(([id]) => id !== key);
           continue;
         }
         if (err.code === 'GD_VERIFICATION_REQUIRED') {

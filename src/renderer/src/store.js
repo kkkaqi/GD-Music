@@ -6,6 +6,7 @@ import musicSources from '../../shared/music-sources.json';
 import { sourceHealth, sourceOrder } from './source-health';
 import { fadeSeconds, normalizeBands } from './sound';
 import DEFAULTS from '../../shared/state-defaults.json';
+import { newFavorite } from '../../shared/favorite-quality.mjs';
 export { sourceHealth, SourceHealth } from './source-health';
 
 /* ------------------------------ 常量 ------------------------------ */
@@ -190,6 +191,7 @@ export function hydrate(saved) {
   ]) {
     if (saved[k] !== undefined && saved[k] !== null) S[k] = saved[k];
   }
+  S.autoDownloadHighest = saved.autoDownloadHighest !== false;
   if (!SOURCES.some(s => s.value === S.source)) S.source = 'kugou';
   S.equalizer = normalizeBands(saved.equalizer);
   S.gapless = saved.gapless === true;
@@ -226,7 +228,7 @@ export function toggleLike(track) {
       return isLiked(track);
     }
   } else {
-    S.favorites.unshift({ ...track });
+    S.favorites.unshift(newFavorite(track, S));
     toast('已加入我喜欢的音乐', 'ok');
   }
   persist();
@@ -437,7 +439,7 @@ export async function importPlaylistConfig() {
     for (const t of favorites) {
       if (keys.has(keyOf(t))) continue;
       keys.add(keyOf(t));
-      S.favorites.push(t);
+      S.favorites.push(newFavorite(t, S));
       addedFavorites++;
     }
     let first = null;

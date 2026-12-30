@@ -25,7 +25,7 @@ final class BackupFiles {
         var settings = data.getJSONObject("settings");
         for (String key : new String[]{"quality", "musicSource", "sourceOrder", "equalizer", "musicFolder", "playlists"})
             if (settings.has(key) && !(settings.get(key) instanceof String)) throw new JSONException("配置类型异常 " + key);
-        for (String key : new String[]{"autoUpdate", "deleteOnUnlike", "gapless"})
+        for (String key : new String[]{"autoUpdate", "deleteOnUnlike", "autoDownloadHighest", "gapless"})
             if (settings.has(key) && !(settings.get(key) instanceof Boolean)) throw new JSONException("开关类型异常 " + key);
         if (settings.has("fadeSeconds") && (!(settings.get("fadeSeconds") instanceof Integer seconds)
                 || seconds < 0 || seconds > 10)) throw new JSONException("淡入淡出时长无效");

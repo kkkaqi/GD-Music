@@ -60,6 +60,10 @@ async function changeDirectory(reset) {
         <input type="checkbox" v-model="S.showTranslation" @change="persist()" />
       </label>
       <h2>本地音乐</h2>
+      <label class="pref">
+        <span>自动下载最高音质<small>新收藏优先下载 24bit 无损，不可用时逐级降低。关闭后按收藏时的播放音质下载。</small></span>
+        <input type="checkbox" v-model="S.autoDownloadHighest" @change="persist()" />
+      </label>
       <div class="pref">
         <span>新收藏的存储目录<small>{{ directory }}</small><small>旧文件留在原目录，仍可离线播放</small></span>
         <div class="buttons">

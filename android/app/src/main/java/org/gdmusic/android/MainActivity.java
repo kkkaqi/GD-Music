@@ -1161,6 +1161,10 @@ public final class MainActivity extends Activity {
                 ? "智能排序" : "自定义优先级", sourcePicker::editSourceOrder);
         screen.section("本地音乐");
         localLibrary.settings(screen);
+        var prefs = getPreferences(MODE_PRIVATE);
+        screen.toggle("自动下载最高音质", "新收藏优先下载 24bit 无损，缺少该音质时逐级降低。关闭后按点喜欢时的播放音质下载。",
+                MusicSettings.flag(prefs, "autoDownloadHighest", true),
+                enabled -> prefs.edit().putBoolean("autoDownloadHighest", enabled).apply());
         screen.toggle("取消喜欢时删除本地音频", "保留导入的原文件", deleteOnUnlike.isChecked(), deleteOnUnlike::setChecked);
         screen.section("资料管理");
         libraryTools.settings(screen);
@@ -1261,7 +1265,7 @@ public final class MainActivity extends Activity {
         showOptionSheet(track.title(), actions.toArray(new String[0]), null, -1, index -> {
             if (index == 0) toggleFavorite(track);
             else if (index == actions.size() - 1) libraryTools.lists(track);
-            else if (index == 1 && canRetry) FavoriteLibrary.retry(this, track, entry.quality());
+            else if (index == 1 && canRetry) FavoriteLibrary.retry(this, track, entry.downloadQuality());
             else if (!page.isEmpty()) {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page)));
@@ -1285,7 +1289,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, cleaned ? "已移出我的喜欢" : "已移出我的喜欢，部分本地音频未能删除",
                     Toast.LENGTH_SHORT).show();
         } else {
-            FavoriteLibrary.add(this, track, quality);
+            FavoriteLibrary.add(this, track, quality, MusicSettings.flag(getPreferences(MODE_PRIVATE), "autoDownloadHighest", true));
             Toast.makeText(this, track.restricted() ? "已收藏 · 受限歌曲不自动下载"
                     : track.source() == MusicSource.LOCAL ? "已收藏本地音乐"
                     : track.source().streamOnly() ? "已收藏 · 仅在线播放" : "已收藏 · 自动下载到本地",

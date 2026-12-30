@@ -57,7 +57,7 @@ final class FavoriteMonitor {
     boolean canRetry(String key, FavoriteLibrary.Entry entry) {
         if (entry == null || entry.track().restricted() || entry.track().source().streamOnly()) return false;
         WorkInfo job = downloads.get(key);
-        return !savedFiles.containsKey(key) && !StoredAudio.recorded(app, key, entry.quality())
+        return !savedFiles.containsKey(key) && !offlineFiles.contains(key)
                 && (job == null || job.getState() != WorkInfo.State.RUNNING);
     }
 
@@ -73,13 +73,14 @@ final class FavoriteMonitor {
                 var track = entry.track();
                 if (track.source() == MusicSource.LOCAL) continue;
                 String key = FavoriteLibrary.key(track.source(), track.id());
-                if (resume) AudioFiles.organize(app, key, entry.quality(), track);
-                if (StoredAudio.find(app, key, entry.quality()) != null) {
-                    files.put(key, entry.quality());
-                } else if (StoredAudio.recorded(app, key, entry.quality())) {
+                Quality saved = StoredAudio.readable(app, key, entry.downloadQuality());
+                if (saved != null) {
+                    if (resume) AudioFiles.organize(app, key, saved, track);
+                    files.put(key, saved);
+                } else if (FavoriteQuality.existing(entry.downloadQuality(), q -> StoredAudio.recorded(app, key, q)) != null) {
                     unavailable.add(key);
                 } else if (resume && entry.equals(FavoriteLibrary.get(app, key))) {
-                    FavoriteLibrary.enqueue(app, track, entry.quality());
+                    FavoriteLibrary.enqueue(app, track, entry.downloadQuality());
                 }
             }
             main.post(() -> {
@@ -112,7 +113,9 @@ final class FavoriteMonitor {
                 var job = item.getValue();
                 if (job.getState() != WorkInfo.State.SUCCEEDED || job.equals(previous.get(key))) continue;
                 var entry = FavoriteLibrary.get(app, key);
-                if (entry != null && StoredAudio.find(app, key, entry.quality()) != null) ready.put(key, entry.quality());
+                if (entry == null) continue;
+                Quality saved = StoredAudio.readable(app, key, entry.downloadQuality());
+                if (saved != null) ready.put(key, saved);
             }
             previous = next;
             main.post(() -> {

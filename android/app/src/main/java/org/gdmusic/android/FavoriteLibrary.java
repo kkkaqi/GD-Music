@@ -26,7 +26,10 @@ import org.json.JSONObject;
 final class FavoriteLibrary {
     static final String WORK_TAG = "favorite-audio";
     static final String SONG_TAG = "favorite:";
-    record Entry(MusicApi.Track track, Quality quality, long added, String album) {}
+    // 记录点喜欢时的选择，后续切换偏好不应改变已有下载任务。
+    record Entry(MusicApi.Track track, Quality quality, long added, String album, boolean autoDownloadHighest) {
+        Quality downloadQuality() { return autoDownloadHighest ? Quality.HI_RES : quality; }
+    }
 
     static String key(MusicSource source, String id) {
         try {
@@ -62,14 +65,15 @@ final class FavoriteLibrary {
             var track = new MusicApi.Track(source, id, json.getString("playbackId"), json.optString("lyricId", id),
                     json.getString("title"), json.optString("artist"), json.optString("coverId"),
                     json.optString("access"), json.optString("catalog"));
+            // 旧版条目只有 quality，保留当时的下载档位。
             return new Entry(track, Quality.fromCode(json.getString("quality")), json.getLong("added"),
-                    json.optString("album", ""));
+                    json.optString("album", ""), json.optBoolean("autoDownloadHighest", false));
         } catch (JSONException error) {
             return null;
         }
     }
 
-    static String encode(MusicApi.Track track, Quality quality, long added, String album) {
+    static String encode(MusicApi.Track track, Quality quality, long added, String album, boolean highest) {
         try {
             JSONObject json = new JSONObject()
                     .put("source", track.source().id)
@@ -83,6 +87,7 @@ final class FavoriteLibrary {
                     .put("access", track.access())
                     .put("catalog", track.catalog())
                     .put("quality", quality.code)
+                    .put("autoDownloadHighest", highest)
                     .put("added", added);
             return json.toString();
         } catch (JSONException error) {
@@ -90,10 +95,10 @@ final class FavoriteLibrary {
         }
     }
 
-    static void add(Context context, MusicApi.Track track, Quality quality) {
+    static void add(Context context, MusicApi.Track track, Quality quality, boolean highest) {
         String key = key(track.source(), track.id());
-        prefs(context).edit().putString(key, encode(track, quality, System.currentTimeMillis(), "")).apply();
-        enqueue(context, track, quality);
+        prefs(context).edit().putString(key, encode(track, quality, System.currentTimeMillis(), "", highest)).apply();
+        enqueue(context, track, highest ? Quality.HI_RES : quality);
     }
 
     static boolean remove(Context context, MusicApi.Track track, boolean deleteAudio) {
@@ -114,8 +119,7 @@ final class FavoriteLibrary {
 
     private static void enqueue(Context context, MusicApi.Track track, Quality quality, ExistingWorkPolicy policy) {
         String key = key(track.source(), track.id());
-        if (track.restricted() || track.source().streamOnly() || StoredAudio.recorded(context, key, quality)
-                || localFile(context, key, quality).length() > 0) return;
+        if (track.restricted() || track.source().streamOnly() || StoredAudio.existing(context, key, quality) != null) return;
         var constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED);
         if (Build.VERSION.SDK_INT >= 28) {
             var network = new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
@@ -134,8 +138,9 @@ final class FavoriteLibrary {
 
     static android.net.Uri otherLocalFile(Context context, String key, Quality quality) {
         Entry entry = get(context, key);
-        if (entry != null && entry.quality() != quality) return StoredAudio.find(context, key, entry.quality());
-        return null;
+        if (entry == null) return null;
+        Quality saved = StoredAudio.existing(context, key, entry.downloadQuality());
+        return saved != null && saved != quality ? StoredAudio.find(context, key, saved) : null;
     }
 
     static SharedPreferences prefs(Context context) {

@@ -13,6 +13,30 @@ function temp(t) {
   return path.join(dir, 'state.json');
 }
 
+test('收藏默认下载最高音质，关闭后锁定点喜欢时的音质，备份保留选择', t => {
+  const file = temp(t);
+  fs.writeFileSync(file, JSON.stringify({ quality: '128', favorites: [] }));
+  const { a } = setup();
+  a.hydrate(state.load());
+  assert.equal(a.S.autoDownloadHighest, true);
+  a.toggleLike(track);
+  assert.equal(a.S.favorites[0].downloadQuality, 'highest');
+  a.S.autoDownloadHighest = false;
+  a.toggleLike({ ...track, id: '2' });
+  a.S.quality = '740';
+  assert.equal(a.S.favorites[0].downloadQuality, '128');
+  assert.equal(a.S.favorites[1].downloadQuality, 'highest');
+  state.save(JSON.parse(JSON.stringify(a.serialize())));
+  const backup = state.backup();
+  a.S.autoDownloadHighest = true;
+  a.hydrate(state.restore(backup.id));
+  assert.equal(a.S.autoDownloadHighest, false);
+  assert.equal(a.S.favorites[0].downloadQuality, '128');
+  a.toggleLike(track);
+  a.toggleLike({ ...track, downloadQuality: 'highest' });
+  assert.equal(a.S.favorites[0].downloadQuality, '740');
+});
+
 for (const source of ['{"favorites":', '[]', '{"favorites":{},"queue":[]}', '{"playlists":[{}]}']) {
   test('无可用备份时禁止覆盖损坏的状态 ' + source, t => {
     const file = temp(t);

@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 final class LibraryBackups implements SharedPreferences.OnSharedPreferenceChangeListener {
     private static final Set<String> KEYS = new HashSet<>(Arrays.asList(
-            "quality", "musicSource", "sourceOrder", "deleteOnUnlike", "playlists",
+            "quality", "musicSource", "sourceOrder", "deleteOnUnlike", "autoDownloadHighest", "playlists",
             "autoUpdate", "equalizer", "fadeSeconds", "gapless", "musicFolder"));
     private final SharedPreferences favorites;
     private final SharedPreferences preferences;
@@ -98,6 +98,7 @@ final class LibraryBackups implements SharedPreferences.OnSharedPreferenceChange
         var prefs = after.getJSONObject("settings");
         prefs.put("playlists", change.data().getJSONArray("playlists").toString());
         var quality = Quality.fromCode(prefs.optString("quality"));
+        boolean highest = prefs.optBoolean("autoDownloadHighest", true);
         var liked = after.getJSONObject("favorites");
         var rows = change.data().getJSONArray("favorites");
         long added = System.currentTimeMillis();
@@ -106,7 +107,7 @@ final class LibraryBackups implements SharedPreferences.OnSharedPreferenceChange
             String key = FavoriteLibrary.key(t.source(), t.id());
             var album = rows.getJSONObject(i).optString("album", "");
             if (!liked.has(key)) {
-                liked.put(key, FavoriteLibrary.encode(t, quality, added - i, album));
+                liked.put(key, FavoriteLibrary.encode(t, quality, added - i, album, highest));
             } else if (!album.isEmpty()) {
                 // 仅补全同一首歌曲的专辑，保留已收藏的音质、时间和本机字段。
                 var existing = new JSONObject(liked.getString(key));

@@ -59,7 +59,7 @@ function validate(raw) {
   });
   const quality = Number.isSafeInteger(data.quality) ? String(data.quality) : data.quality;
   data.quality = qualityCodes.has(quality) ? quality : DEFAULTS.quality;
-  for (const key of ['deleteOnUnlike', 'showTranslation', 'autoUpdate', 'gapless']) {
+  for (const key of ['autoDownloadHighest', 'deleteOnUnlike', 'showTranslation', 'autoUpdate', 'gapless']) {
     if (typeof data[key] !== 'boolean') data[key] = DEFAULTS[key];
   }
   if (!Number.isFinite(data.volume) || data.volume < 0 || data.volume > 1) data.volume = DEFAULTS.volume;
